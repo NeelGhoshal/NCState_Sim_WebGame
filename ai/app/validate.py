@@ -96,6 +96,42 @@ def validate_reflection(raw: str) -> dict[str, Any]:
     }
 
 
+_CLOCK = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b", re.I)
+
+
+def clock_times(text: str) -> set[int]:
+    """Clock times mentioned in text, as minutes into a 12-hour cycle (so 6pm and 6:00 match)."""
+    out = set()
+    for m in _CLOCK.finditer(text):
+        h, mm = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(5))
+        h, mm = int(h), int(mm or 0)
+        if 1 <= h <= 24 and mm < 60:
+            out.add((h % 12) * 60 + mm)
+    return out
+
+
+def validate_texts(raw: str, purposes: list) -> tuple[dict[str, str], list[str]]:
+    """Keeps only drafts for the texts that were asked for, of sane length, that mention no
+    clock time the engine did not give. A dropped draft falls back to the scripted text."""
+    o = extract_json(raw)
+    src = o.get("texts") if isinstance(o.get("texts"), dict) else o
+    out: dict[str, str] = {}
+    warnings: list[str] = []
+    for t in purposes:
+        body = _str(src.get(t.key), 240).strip("\"' ")
+        if not body:
+            warnings.append(f"{t.key}: missing")
+            continue
+        allowed = {m % 720 for m in t.times} | clock_times(t.about)
+        if not clock_times(body) <= allowed:
+            warnings.append(f"{t.key}: mentions a time the game did not give")
+            continue
+        out[t.key] = body
+    if not out:
+        raise Invalid("no usable texts")
+    return out, warnings
+
+
 def validate_recap(raw: str) -> dict[str, str]:
     o = extract_json(raw)
     recap = _str(o.get("recap"), 700)

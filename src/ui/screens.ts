@@ -2,9 +2,18 @@ import { ctx, bus, save, loadSave, clearSave } from '../core';
 import { AGENT_BY_ID, AGENTS } from '../data/agents';
 import { N } from '../data/names';
 import { fmtTime, fmtMoney } from '../engine/engine';
-import { BUDGETS, BUCKET, DAYS, TRAIT_KEYS, TRAIT_POINTS, newGame, validTraits, type Budget, type TraitKey, type Traits } from '../engine/state';
+import { BUDGETS, BUCKET, DAYS, TRAIT_KEYS, TRAIT_POINTS, newGame, validTraits, type Budget, type GameState, type TraitKey, type Traits } from '../engine/state';
 import { llmStatus } from '../agents/gateway';
+import { draftTexts } from '../agents/runtime';
 import { el, esc, root, setModal } from './dom';
+
+/**
+ * Has the model word the day's scheduled texts in the background. Never awaited: the earliest
+ * text goes out hours of game time later, and until a draft lands the scripted text is used.
+ */
+export function startDrafting(s: GameState) {
+  void draftTexts(s).then((n) => { if (n && ctx.state === s) save(); });
+}
 
 const TRAIT_INFO: Record<TraitKey, [string, string]> = {
   athletics: ['Athletics', 'Walking costs less energy'],
@@ -53,6 +62,7 @@ export function showTitle() {
   if (c && saved) c.onclick = () => {
     ctx.state = saved;
     closeScreen();
+    if (!saved.ended) startDrafting(saved);
     bus.emit('map'); bus.emit('state');
     if (saved.ended) showEnd();
   };
@@ -98,6 +108,7 @@ export function showCreator() {
     clearSave();
     ctx.state = newGame({ name, pronouns, traits: { ...traits }, budget });
     save();
+    startDrafting(ctx.state);
     bus.emit('map'); bus.emit('state');
     showIntro();
   };

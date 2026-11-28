@@ -1,7 +1,7 @@
 """Prompt builders. Each takes a request snapshot and returns chat messages."""
 from __future__ import annotations
 
-from .models import EpilogueRequest, RecapRequest, ReflectRequest, TurnRequest
+from .models import EpilogueRequest, RecapRequest, ReflectRequest, TextsRequest, TurnRequest
 
 
 def fmt_time(minute: int) -> str:
@@ -30,6 +30,7 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
         or "- Nothing yet. You have not met the player before."
     invites = "\n".join(f'  - "{i.id}": {i.label}, day {i.day} at {fmt_time(i.start)}' for i in req.invites)
     facts = "\n".join(f'  - "{f.id}": {f.text}' for f in req.facts)
+    favors = "\n".join(f'  - "{f.id}": {f.label}. {f.ask} Needed by {fmt_time(f.by)}.' for f in req.favors)
     parts = [
         f"You are {a.name} ({a.pronouns}), {a.role}, a character in a college life game set at {req.university}. "
         "Stay in character. Never mention being an AI or a game.",
@@ -48,6 +49,8 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
          "Some you only heard from someone else. One marked as said in private is gossip: share it only if "
          "that fits who you are and how much you trust the player.") if facts else "",
         f'You may give the player {req.gift.label} (action give, arg "{req.gift.id}").' if req.gift else "",
+        (f"Favors you could ask of the player (action ask_favor, only if it fits and you would really ask them):\n{favors}\n"
+         "Asking is all you do: the game decides whether it happens and what it is worth.") if favors else "",
         "You cannot give money, grades, or anything not listed. Do not invent events that already happened.",
         'Reply ONLY with a JSON object: {"say": string, "action": string, "action_arg": string, '
         '"relationship_delta": integer -3..3, "replies": [3 strings], "memory": string}.',
@@ -77,6 +80,26 @@ def reflect_messages(req: ReflectRequest, upcoming: list[str] | None = None) -> 
     return [
         {"role": "system", "content": "You manage the overnight memory of a character in a college life game. Reply only with JSON."},
         {"role": "user", "content": "\n\n".join(x for x in parts if x)},
+    ]
+
+
+def texts_messages(req: TextsRequest) -> list[dict]:
+    a, p = req.agent, req.player
+    memories = "\n".join(f"- {m.text}" for m in a.memories[-5:]) or "- Nothing yet."
+    items = "\n".join(
+        f'- "{t.key}" ({t.kind}, sent at {fmt_time(t.sendAt)}): {t.about}\n  An older draft, for tone only (write a new one, do not copy it): "{t.scripted}"'
+        for t in req.texts)
+    keys = ", ".join(f'"{t.key}": string' for t in req.texts)
+    return [
+        {"role": "system", "content": "You write phone text messages for a character in a college life game set at "
+            f"{req.university}. Stay in character. Never mention being an AI or a game. Reply only with JSON."},
+        {"role": "user", "content": f"Character: {a.name} ({a.pronouns}). {a.persona}\nTexting style: {a.speech}\n"
+            f"Texting {p.name} ({p.pronouns}). Relationship: {a.rel}/100. Note on them: {a.note}\n"
+            f"What they remember about {p.name}:\n{memories}\n\nWrite these texts (day {req.day}):\n{items}\n\n"
+            "Rules: casual texting, mostly lowercase, under 35 words each. Keep every time and place given, and mention "
+            "no other clock times. Do not promise anything that is not described. Fit the relationship: warmer if it is "
+            "high, cooler if it is low. Draw on what they remember about the player when there is something.\n"
+            f'Return {{"texts": {{{keys}}}}}.'},
     ]
 
 

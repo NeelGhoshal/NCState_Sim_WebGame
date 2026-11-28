@@ -1,5 +1,6 @@
 // Scripted behavior used when no model is configured, a call fails, or output is invalid.
 import { AGENT_BY_ID, ALL_INVITES, FACTS, INVITE_OWNER } from '../data/agents';
+import { FAVOR_BY_ID } from '../engine/favors';
 import { type AgentTurn, type Allowed, type Reflection, fmtTime } from '../engine/engine';
 import type { GameState } from '../engine/state';
 
@@ -30,6 +31,10 @@ export function fallbackTurn(s: GameState, agentId: string, allowed: Allowed, ex
     turn.say = `Hey, are you free at ${fmtTime(inv.from)}? ${inv.label}. You should come.`;
     turn.action = 'invite'; turn.action_arg = inv.id;
     turn.memory = `I invited the player to ${inv.label}.`;
+  } else if (allowed.argsFor.ask_favor && exchange >= 1) {
+    const f = FAVOR_BY_ID[allowed.argsFor.ask_favor[0]];
+    turn.say = f.line;
+    turn.action = 'ask_favor'; turn.action_arg = f.id;
   } else if (allowed.argsFor.give && exchange >= 1) {
     turn.say = 'Here, on the house. Do not tell my manager.';
     turn.action = 'give'; turn.action_arg = allowed.argsFor.give[0];

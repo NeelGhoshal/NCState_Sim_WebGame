@@ -34,7 +34,8 @@ export function objectivesOn(map: GameMap): Objective[] {
       const p = map.spots[spot];
       if (p) out.push({ label, mapId: map.id, x: p.x, y: p.y, w: 1, h: 1, order: 8 });
     }
-    out.push({ label: 'Your car', mapId: map.id, x: Math.floor(s.car.x - 1), y: Math.floor(s.car.y), w: 2, h: 1, order: 5 });
+    // First in the list: getting back to the car is the most common trip
+    out.push({ label: 'Your car', mapId: map.id, x: Math.floor(s.car.x - 1), y: Math.floor(s.car.y), w: 2, h: 1, order: -1 });
   }
   for (const def of AGENTS) {
     const here = s.mapId === map.id ? agentHere(s, def.id) : null;
@@ -50,7 +51,13 @@ export function openObjectives(current: Objective | null) {
   const here = MAPS[s.mapId];
   const list = objectivesOn(here);
   // Inside a building, campus places are still reachable: the route leads out first
-  if (s.mapId !== 'campus') list.push(...objectivesOn(MAPS.campus).filter((o) => !o.label.startsWith('Find ')));
+  if (s.mapId !== 'campus') {
+    const outside = objectivesOn(MAPS.campus).filter((o) => !o.label.startsWith('Find '));
+    // The car stays first even indoors; other campus places follow this building's own
+    const car = outside.filter((o) => o.label === 'Your car');
+    list.unshift(...car);
+    list.push(...outside.filter((o) => o.label !== 'Your car'));
+  }
   const opts = list.map((o) => ({
     label: o.label,
     detail: o.mapId !== s.mapId ? 'on campus' : '',

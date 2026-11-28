@@ -96,6 +96,8 @@ code { font-family: ui-monospace, monospace; background: rgba(255,255,255,0.08);
 .invites { display: flex; flex-direction: column; gap: 6px; }
 .invite { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: rgba(79,179,232,0.12); border: 1px solid rgba(79,179,232,0.4); border-radius: 8px; padding: 6px 10px; }
 .invite button { margin-left: 4px; padding: 4px 10px; }
+.invite.favor { flex-wrap: wrap; background: rgba(232,170,79,0.12); border-color: rgba(232,170,79,0.45); }
+.invite.favor .favor-why { flex-basis: 100%; }
 .replies { display: flex; flex-wrap: wrap; gap: 6px; }
 .reply { background: #2a2b33; font-size: 13px; padding: 5px 10px; }
 .tell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }

@@ -1,8 +1,9 @@
 import { ctx, bus, save } from '../core';
-import { AGENT_BY_ID, ALL_INVITES, FACTS, INVITE_OWNER } from '../data/agents';
+import { AGENT_BY_ID, ALL_INVITES, FACTS, FAVOR_OWNER, INVITE_OWNER } from '../data/agents';
+import { favorBlocker, openFavors, respondFavor } from '../engine/favors';
 import { tellable, tellFact } from '../engine/rumors';
 import {
-  talkCheck, startConversation, spendExchange, applyAgentTurn, respondInvite, fmtTime, EXCHANGE_MIN,
+  talkCheck, startConversation, spendExchange, applyAgentTurn, respondInvite, doFavor, fmtTime, EXCHANGE_MIN,
 } from '../engine/engine';
 import { dialogueTurn, type Line, type Source } from '../agents/runtime';
 import { fallbackGreeting } from '../agents/fallback';
@@ -110,6 +111,22 @@ function pendingInvites(id: string) {
   return ALL_INVITES.filter((i) => INVITE_OWNER[i.id] === id && s.invites[i.id].status === 'pending');
 }
 
+/** Hand over the item or spend the time. The engine checks and applies it; they may have to leave after. */
+function favor(id: string) {
+  const s = ctx.state!;
+  const c = conv;
+  if (!c || c.busy || c.over) return;
+  const r = doFavor(s, id);
+  c.lines.push({ who: 'system', text: r.msg });
+  handleEvents(r.events);
+  if (conv !== c) return;
+  const def = AGENT_BY_ID[c.id];
+  if (r.ok && talkCheck(s, c.id)) { c.lines.push({ who: 'agent', text: def.leave[0] }); c.over = true; }
+  save();
+  bus.emit('state');
+  render();
+}
+
 function render() {
   const s = ctx.state!;
   if (!conv) return;
@@ -148,6 +165,20 @@ function render() {
       <span><button class="yes">Accept</button><button class="no">Decline</button></span></div>`);
     card.querySelector<HTMLButtonElement>('.yes')!.onclick = () => { c.lines.push({ who: 'system', text: respondInvite(s, i.id, true) }); save(); render(); bus.emit('state'); };
     card.querySelector<HTMLButtonElement>('.no')!.onclick = () => { c.lines.push({ who: 'system', text: respondInvite(s, i.id, false) }); save(); render(); bus.emit('state'); };
+    inv.appendChild(card);
+  }
+
+  for (const f of openFavors(s).filter((f) => FAVOR_OWNER[f.id] === c.id)) {
+    const st = s.favors[f.id].status;
+    const why = c.over || c.busy ? 'The conversation is over.' : favorBlocker(s, f.id);
+    const cost = f.need.kind === 'item' ? `hand over ${f.need.item}` : `${f.need.minutes} min`;
+    const card = el(`<div class="invite favor"><span>🤝 <b>${esc(f.label)}</b> · by ${fmtTime(f.to)}${st === 'accepted' ? ' · you said yes' : ''}</span>
+      <span>${st === 'pending' ? '<button class="yes">Accept</button><button class="no">Decline</button>' : ''}
+      <button class="do" ${why ? `disabled title="${esc(why)}"` : ''}>Do it now (${esc(cost)})</button></span></div>`);
+    card.querySelector<HTMLButtonElement>('.yes')?.addEventListener('click', () => { c.lines.push({ who: 'system', text: respondFavor(s, f.id, true) }); save(); render(); bus.emit('state'); });
+    card.querySelector<HTMLButtonElement>('.no')?.addEventListener('click', () => { c.lines.push({ who: 'system', text: respondFavor(s, f.id, false) }); save(); render(); bus.emit('state'); });
+    card.querySelector<HTMLButtonElement>('.do')!.onclick = () => favor(f.id);
+    if (why && !c.over) card.appendChild(el(`<small class="muted favor-why">${esc(why)}</small>`));
     inv.appendChild(card);
   }
 

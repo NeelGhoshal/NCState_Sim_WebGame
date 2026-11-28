@@ -54,6 +54,13 @@ class FactOption(BaseModel):
     text: str
 
 
+class FavorOption(BaseModel):
+    id: str
+    label: str
+    ask: str
+    by: int  # deadline, minutes after midnight
+
+
 class GiftOption(BaseModel):
     id: str
     label: str
@@ -74,6 +81,7 @@ class TurnRequest(BaseModel):
     invites: list[InviteOption] = []
     facts: list[FactOption] = []
     gift: GiftOption | None = None
+    favors: list[FavorOption] = []
     history: list[Line] = []
     playerText: str = Field(max_length=300)
 
@@ -97,6 +105,34 @@ class RecapRequest(BaseModel):
     yesterday: list[str]
     relationships: list[str]
     today: list[str]
+
+
+class TextAgent(BaseModel):
+    id: str
+    name: str
+    pronouns: str
+    persona: str
+    speech: str
+    rel: int
+    note: str
+    memories: list[Memory] = []
+
+
+class TextPurpose(BaseModel):
+    key: str = Field(max_length=80)  # "invite:<id>" or "favor:<id>"
+    kind: str                        # "invite" | "favor"
+    about: str = Field(max_length=400)  # what the text is for, written by the engine
+    sendAt: int
+    times: list[int] = []            # the only clock times the text may mention
+    scripted: str = Field(max_length=300)  # the scripted text, as a tone example
+
+
+class TextsRequest(BaseModel):
+    university: str
+    day: int
+    player: Person
+    agent: TextAgent
+    texts: list[TextPurpose] = Field(max_length=4)
 
 
 class EpilogueCharacter(BaseModel):

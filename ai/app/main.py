@@ -15,11 +15,11 @@ from . import prompts
 from .config import load_env, pick_provider
 from .content_filter import blocked
 from .gateway import Chat, Gateway, Tier, Usage
-from .models import EpilogueRequest, RecapRequest, ReflectRequest, TurnRequest
+from .models import EpilogueRequest, RecapRequest, ReflectRequest, TextsRequest, TurnRequest
 from .rag import Retriever, prompt_lines
 from .rag.ingest import daily_is_fresh, run_daily
 from .rag.retrieve import when
-from .validate import Invalid, validate_epilogue, validate_recap, validate_reflection, validate_turn
+from .validate import Invalid, validate_epilogue, validate_recap, validate_reflection, validate_texts, validate_turn
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ai")
@@ -137,6 +137,24 @@ def create_app(chat: Chat | None = None, provider_info: dict | None = None,
         if blocked(r["summary"] + " " + r["text"]):
             return failed("model output filtered", usage)
         return {"ok": True, "reflection": r, "usage": usage.as_dict()}
+
+    @app.post("/api/agent/texts")
+    async def texts(req: TextsRequest) -> dict:
+        """Wording for a character's scheduled texts today. The engine decides when they are
+        sent and what they are for; this only writes the words."""
+        if not req.texts:
+            return failed("nothing to write", Usage())
+        raw, usage = await run(prompts.texts_messages(req), "small", 400)
+        if raw is None:
+            return failed("no model output", usage)
+        try:
+            drafts, warnings = validate_texts(raw, req.texts)
+        except Invalid as e:
+            return failed(f"invalid texts: {e}", usage)
+        drafts = {k: v for k, v in drafts.items() if not blocked(v)}
+        if not drafts:
+            return failed("model output filtered", usage)
+        return {"ok": True, "texts": drafts, "warnings": warnings, "usage": usage.as_dict()}
 
     @app.post("/api/director/recap")
     async def recap(req: RecapRequest) -> dict:

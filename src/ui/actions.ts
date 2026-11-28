@@ -13,7 +13,7 @@ import { reflect, directorRecap, directorEpilogue } from '../agents/runtime';
 import { menu, toast, closeMenu } from './dom';
 import { openDialogue, closeDialogue } from './dialogue';
 import { closePhone } from './phone';
-import { showNight, showMorning, showEnd } from './screens';
+import { showNight, showMorning, showEnd, startDrafting } from './screens';
 
 export type Target = { type: 'agent'; id: string } | { type: 'crowd'; line: string } | { type: 'obj'; it: Interactable };
 
@@ -138,6 +138,7 @@ export async function startNight(passedOut: boolean) {
       const rc = await directorRecap(s);
       s.recaps.push({ day: s.day, text: [rc.recap, rc.hook].filter(Boolean).join(' '), source: rc.source });
       save();
+      startDrafting(s);
       bus.emit('map');
       bus.emit('state');
       showMorning();

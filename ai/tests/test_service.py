@@ -121,3 +121,58 @@ def test_recap_and_epilogue():
     r = c.post("/api/director/epilogue", json={"player": TURN_REQ["player"], "quizScore": 80, "log": [],
                                               "characters": [{"id": "maya", "name": "Maya", "rel": 60, "note": "n"}]}).json()
     assert r["ok"] and r["characters"] == {"maya": "Friends."}
+
+
+# ------------------------------------------------------------------ favors and drafted texts
+
+TEXTS_REQ = {
+    "university": "Test U", "day": 1, "player": {"name": "Alex", "pronouns": "they/them"},
+    "agent": {"id": "jordan", "name": "Jordan Ellis", "pronouns": "they/them", "persona": "p", "speech": "s",
+              "rel": 40, "note": "n", "memories": []},
+    "texts": [
+        {"key": "invite:jordan_meeting", "kind": "invite", "about": "Interest meeting today from 6:00 PM to 7:00 PM.",
+         "sendAt": 780, "times": [1080, 1140], "scripted": "meeting tonight 6pm"},
+        {"key": "favor:x", "kind": "favor", "about": "Help with a printer. Needed by 10:00 PM.",
+         "sendAt": 840, "times": [1320], "scripted": "help?"},
+    ],
+}
+
+
+def test_texts_keeps_valid_drafts_only():
+    reply = json.dumps({"texts": {"invite:jordan_meeting": "meeting at 6pm, free pizza", "favor:x": "help me at 3am",
+                                  "invite:ghost": "party"}})
+    r = client_with(reply).post("/api/agent/texts", json=TEXTS_REQ).json()
+    assert r["ok"] and r["texts"] == {"invite:jordan_meeting": "meeting at 6pm, free pizza"}
+    assert any("favor:x" in w for w in r["warnings"])
+    assert r["usage"]["tier"] == "small"
+
+
+def test_texts_all_invalid_or_filtered_falls_back():
+    r = client_with('{"texts": {"invite:jordan_meeting": "meet at 9pm"}}').post("/api/agent/texts", json=TEXTS_REQ).json()
+    assert r["ok"] is False
+    r = client_with('{"texts": {"invite:jordan_meeting": "kys"}}').post("/api/agent/texts", json=TEXTS_REQ).json()
+    assert r["ok"] is False
+    r = client_with(None).post("/api/agent/texts", json=TEXTS_REQ).json()
+    assert r["ok"] is False and r["usage"]["calls"] == 0
+
+
+def test_texts_rejects_too_many():
+    many = {**TEXTS_REQ, "texts": TEXTS_REQ["texts"] * 3}
+    assert client_with("{}").post("/api/agent/texts", json=many).status_code == 422
+
+
+def test_clock_times():
+    from app.validate import clock_times
+    assert clock_times("6pm, 6:30 or 7 am") == {360, 390, 420}
+    assert clock_times("20 min on the 3rd floor") == set()
+
+
+def test_turn_offers_favors_in_prompt():
+    from app.models import TurnRequest
+    from app import prompts
+    req = TurnRequest(**{**TURN_REQ, "allowed": {"actions": ["none", "ask_favor"], "argsFor": {"ask_favor": ["maya_notebook"]}},
+                         "favors": [{"id": "maya_notebook", "label": "Bring Maya a notebook", "ask": "Hers is full.", "by": 1320}]})
+    system = prompts.turn_messages(req)[0]["content"]
+    assert '"maya_notebook"' in system and "10:00 PM" in system and "ask_favor" in system
+    t, _ = validate_turn('{"say":"Could you grab me a notebook?","action":"ask_favor","action_arg":"maya_notebook"}', req.allowed)
+    assert t.action == "ask_favor" and t.action_arg == "maya_notebook"

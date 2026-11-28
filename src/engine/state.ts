@@ -1,4 +1,4 @@
-import { AGENTS, ALL_INVITES } from '../data/agents';
+import { AGENTS, ALL_FAVORS, ALL_INVITES } from '../data/agents';
 import { START } from '../maps/index';
 
 export const DAY_START = 6 * 60;   // 6:00 AM
@@ -47,7 +47,11 @@ export interface AgentState {
 export interface Rumor { fact: string; from: string; to: string; day: number; minute: number; kind: 'told' | 'exposed' }
 export type InviteStatus = 'unoffered' | 'pending' | 'accepted' | 'declined' | 'attended' | 'missed';
 export interface InviteState { status: InviteStatus; presentMin: number }
-export interface TextMsg { from: string; day: number; minute: number; body: string; read: boolean }
+export type FavorStatus = 'unoffered' | 'pending' | 'accepted' | 'declined' | 'done' | 'failed' | 'expired';
+export interface FavorState { status: FavorStatus }
+/** What a text is about, so the phone can show the engine's own details and buttons beside the words. */
+export interface TextRef { kind: 'invite' | 'favor'; id: string }
+export interface TextMsg { from: string; day: number; minute: number; body: string; read: boolean; ref?: TextRef }
 export interface Stamped { day: number; minute: number; text: string }
 export interface Txn { day: number; minute: number; label: string; amount: number }
 export interface TierUsage { calls: number; promptTokens: number; completionTokens: number }
@@ -65,7 +69,13 @@ export interface GameState {
   classAttended: Record<number, boolean>;
   agents: Record<string, AgentState>;
   invites: Record<string, InviteState>;
+  favors: Record<string, FavorState>;
   texts: TextMsg[];
+  /**
+   * Model-written wording for today's scheduled texts, keyed "invite:<id>" or "favor:<id>".
+   * Validated before it is stored; the engine uses it in place of the scripted body when the text is sent.
+   */
+  drafts: Record<string, string>;
   feed: Stamped[];
   log: Stamped[];
   txns: Txn[];
@@ -99,6 +109,8 @@ export function newGame(setup: PlayerSetup): GameState {
       shared: [], giftDay: 0, talkedToday: 0, met: false, heard: {},
     }])),
     invites: Object.fromEntries(ALL_INVITES.map((i) => [i.id, { status: 'unoffered' as InviteStatus, presentMin: 0 }])),
+    favors: Object.fromEntries(ALL_FAVORS.map((f) => [f.id, { status: 'unoffered' as FavorStatus }])),
+    drafts: {},
     texts: [], feed: [], log: [], txns: [], notes: [], knownFacts: [], rumors: [],
     bucket: {}, flags: {}, recaps: [],
     usage: { calls: 0, fallbacks: 0, small: tier(), large: tier() },
@@ -116,6 +128,9 @@ export function migrate(s: GameState): GameState {
   s.knownFacts ??= [];
   s.car ??= { ...START.car };
   s.rumors ??= [];
+  s.favors ??= {};
+  for (const f of ALL_FAVORS) s.favors[f.id] ??= { status: 'unoffered' };
+  s.drafts ??= {};
   for (const a of Object.values(s.agents)) a.heard ??= {};
   for (const def of AGENTS) {
     s.agents[def.id] ??= {

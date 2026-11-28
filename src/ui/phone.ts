@@ -1,7 +1,8 @@
 import { ctx, bus, save } from '../core';
-import { AGENT_BY_ID, AGENTS, ALL_INVITES, FACTS, INVITE_OWNER } from '../data/agents';
+import { AGENT_BY_ID, AGENTS, ALL_INVITES, FACTS, FAVOR_OWNER, INVITE_OWNER } from '../data/agents';
 import { fmtTime, fmtMoney, upcoming, nextEventMinute, advance, respondInvite, agentHere } from '../engine/engine';
-import { BUCKET, DAY_END, type GameState } from '../engine/state';
+import { BUCKET, DAY_END, type GameState, type TextMsg } from '../engine/state';
+import { FAVOR_BY_ID, openFavors, respondFavor } from '../engine/favors';
 import { MAPS } from '../maps/index';
 import { llmStatus } from '../agents/gateway';
 import { el, esc, root, setModal } from './dom';
@@ -52,6 +53,31 @@ function inviteButtons(id: string): string {
   return st === 'pending' ? `<span class="inv-actions" data-inv="${id}"><button class="yes">Accept</button><button class="no">Decline</button></span>` : `<span class="status ${st}">${st}</span>`;
 }
 
+function favorButtons(id: string): string {
+  const st = ctx.state!.favors[id]?.status ?? 'expired';
+  return st === 'pending' ? `<span class="inv-actions" data-fav="${id}"><button class="yes">Accept</button><button class="no">Decline</button></span>` : `<span class="status ${st}">${st}</span>`;
+}
+
+/** What a text is about, from the engine, so a model-worded text can never misstate the time. */
+function textDetails(t: TextMsg): string {
+  // Saves from before texts carried a ref: match the scripted body instead
+  const ref = t.ref ?? (() => {
+    const inv = ALL_INVITES.find((i) => i.textBody === t.body && INVITE_OWNER[i.id] === t.from);
+    return inv ? { kind: 'invite' as const, id: inv.id } : undefined;
+  })();
+  if (ref?.kind === 'invite') {
+    const inv = ALL_INVITES.find((i) => i.id === ref.id);
+    return inv ? `<br><span class="muted">📅 ${esc(inv.label)} · ${fmtTime(inv.from)} to ${fmtTime(inv.to)} · ${esc(MAPS[inv.mapId].name)}</span><br>${inviteButtons(inv.id)}` : '';
+  }
+  if (ref?.kind === 'favor') {
+    const f = FAVOR_BY_ID[ref.id];
+    if (!f) return '';
+    const cost = f.need.kind === 'item' ? f.need.item : `${f.need.minutes} minutes, in person`;
+    return `<br><span class="muted">🤝 ${esc(f.label)} · by ${fmtTime(f.to)} · ${esc(cost)}</span><br>${favorButtons(f.id)}`;
+  }
+  return '';
+}
+
 function body(): string {
   const s = ctx.state!;
   switch (tab) {
@@ -66,15 +92,19 @@ function body(): string {
         const where = here ? `${esc(here.activity)} <span class="muted">(${esc(MAPS[s.mapId].name)})</span>` : '<span class="muted">not around you</span>';
         return `<li><b>${esc(a.name)}</b> <span class="muted">${s.agents[a.id].rel}/100</span><br>${where}</li>`;
       }).join('') || '<li class="muted">You have not met anyone yet. Talley is a good place to start.</li>';
-      return `<h3>Schedule · Day ${s.day}</h3><ul>${ups}</ul><h3>People you know</h3><ul>${people}</ul>`;
+      const owed = openFavors(s).map((f) => {
+        const who = AGENT_BY_ID[FAVOR_OWNER[f.id]].name.split(' ')[0];
+        const cost = f.need.kind === 'item' ? `give ${who} ${f.need.item}` : `${f.need.minutes} min with ${who}`;
+        return `<li><b>by ${fmtTime(f.to)}</b> ${esc(f.label)}<br><span class="muted">${esc(cost)}</span> ${favorButtons(f.id)}</li>`;
+      }).join('');
+      return `<h3>Schedule · Day ${s.day}</h3><ul>${ups}</ul>${owed ? `<h3>Favors</h3><ul>${owed}</ul>` : ''}<h3>People you know</h3><ul>${people}</ul>`;
     }
     case 'texts': {
       const texts = visibleTexts();
       texts.forEach((t) => (t.read = true));
-      const list = texts.slice().reverse().map((t) => {
-        const inv = ALL_INVITES.find((i) => i.textBody === t.body && INVITE_OWNER[i.id] === t.from);
-        return `<li class="text"><b>${esc(AGENT_BY_ID[t.from].name)}</b> <span class="muted">day ${t.day}, ${fmtTime(t.minute)}</span><br>${esc(t.body)}${inv ? `<br>${inviteButtons(inv.id)}` : ''}</li>`;
-      }).join('');
+      const list = texts.slice().reverse().map((t) =>
+        `<li class="text"><b>${esc(AGENT_BY_ID[t.from].name)}</b> <span class="muted">day ${t.day}, ${fmtTime(t.minute)}</span><br>${esc(t.body)}${textDetails(t)}</li>`,
+      ).join('');
       return `<h3>Texts</h3><ul>${list || '<li class="muted">No texts yet.</li>'}</ul>`;
     }
     case 'feed': {
@@ -125,6 +155,11 @@ function render() {
     const id = box.dataset.inv!;
     box.querySelector<HTMLButtonElement>('.yes')!.onclick = () => { respondInvite(s, id, true); save(); render(); bus.emit('state'); };
     box.querySelector<HTMLButtonElement>('.no')!.onclick = () => { respondInvite(s, id, false); save(); render(); bus.emit('state'); };
+  });
+  panel.querySelectorAll<HTMLElement>('[data-fav]').forEach((box) => {
+    const id = box.dataset.fav!;
+    box.querySelector<HTMLButtonElement>('.yes')!.onclick = () => { respondFavor(s, id, true); save(); render(); bus.emit('state'); };
+    box.querySelector<HTMLButtonElement>('.no')!.onclick = () => { respondFavor(s, id, false); save(); render(); bus.emit('state'); };
   });
   panel.querySelector<HTMLButtonElement>('.x')!.onclick = closePhone;
   root().appendChild(panel);

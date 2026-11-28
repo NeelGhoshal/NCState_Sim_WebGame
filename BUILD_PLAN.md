@@ -44,10 +44,9 @@ the end screen).
 - [x] Rumor network: facts spread between characters who share a place (`src/engine/rumors.ts`); the player can pass on what they learned, and a spread secret that gets back to its owner costs trust
 - [ ] Persuasion with history: extension and shift-swap requests, capped by the engine
 - [ ] Group decisions offscreen: a club vote settled by several agents
-- [ ] Agent-written texts (now scripted) and agent-initiated favors
+- [x] Agent-written texts and agent-initiated favors: one favor per core character (`src/engine/favors.ts`), asked in person (action `ask_favor`) or by text; the day's invitation and favor texts are worded by the model each morning (`/api/agent/texts`), checked for clock times the engine did not give, with the scripted text as fallback
 - [x] Campus knowledge retrieval: sourced cards, per-character topics, daily NC State events and news (`ai/app/rag/`)
 - [x] Importance-scored memory retrieval instead of "last eight memories" (`src/engine/memory.ts`)
-- [ ] Routing thresholds between the small and large model, taken from the LLM Cost Router results
 - [~] Saved-session replay as a regression test for agent behavior: a scripted three-day session test checks ranges, zero invalid actions and deterministic rumors; recording real sessions is still to do
 - [ ] Content filter beyond the current word list; decide the age rating first
 

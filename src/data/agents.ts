@@ -43,6 +43,30 @@ export interface Fact {
   /** How the owner refers to it when it gets back to them ("my lab email"). */
   topic?: string;
 }
+/**
+ * Something a character asks the player to do for them. The engine owns all of it: when it can be
+ * asked, what it costs (an item from a shop, or time spent with them), the reward and the deadline.
+ * A model only decides whether to ask (action ask_favor) and writes the words.
+ */
+export interface FavorDef {
+  id: string;
+  /** Short, for the phone and the dialogue card ("Bring Maya a notebook"). */
+  label: string;
+  /** What they want, in plain words. Goes to the prompt and the text draft. */
+  ask: string;
+  day: number;
+  from: number;          // earliest they ask
+  to: number;            // deadline: accepted and not done by then counts against you
+  textAt?: number;       // if not asked in person by then, it arrives as a text
+  textBody: string;      // scripted text, used when no model draft is available
+  line: string;          // scripted in-person ask, used when no model is available
+  requiresMet?: boolean; // only asked of someone they have already talked to
+  need: { kind: 'item'; flag: string; item: string } | { kind: 'time'; minutes: number };
+  reward: { rel: number; knowledge?: number; stress?: number };
+  doneMemory: string;
+  failedMemory: string;
+}
+
 export interface Gift { id: string; label: string; energy: number; hunger: number; stress: number }
 
 export interface AgentDef {
@@ -69,6 +93,7 @@ export interface AgentDef {
   gift?: Gift;
   schedule: SchedEntry[];
   invites: InviteDef[];
+  favors?: FavorDef[];
   startRel: number;
   startNote: string;
   battery: number;
@@ -125,6 +150,18 @@ export const AGENTS: AgentDef[] = [
         reward: { rel: 8, stress: -8 },
         attendedMemory: 'The player came to dinner at Tuffy\'s and we actually talked. Felt like a real friend.',
         missedMemory: 'The player said they would come to dinner at Tuffy\'s and never showed. I ate alone.',
+      },
+    ],
+    favors: [
+      {
+        id: 'maya_notebook', label: 'Bring Maya a graph-paper notebook', day: 1, from: h(12), to: h(22),
+        ask: `Her lab notebook is full and a write-up is due. She wants a graph-paper notebook from ${T.outfitters}, which closes at 7 PM.`,
+        textAt: h(15, 30), textBody: `okay but my lab notebook is full. any chance you pass ${T.outfitters}? graph paper one. I'll pay you back in snacks`,
+        line: `Okay but can I ask you something? My lab notebook is full. If you pass ${T.outfitters} before seven, grab me a graph-paper one?`,
+        need: { kind: 'item', flag: 'notebook', item: 'a graph-paper notebook' },
+        reward: { rel: 6, stress: -2 },
+        doneMemory: 'The player brought me a notebook when mine ran out. Did not even have to ask twice.',
+        failedMemory: 'The player said they would grab me a notebook and never did.',
       },
     ],
     startRel: 50,
@@ -191,6 +228,19 @@ export const AGENTS: AgentDef[] = [
         missedMemory: 'The player skipped build night after coming to the first meeting.',
       },
     ],
+    favors: [
+      {
+        id: 'jordan_printer_fix', label: 'Help Jordan fix the 3D printer', day: 2, from: h(11, 30), to: h(22),
+        ask: 'The club 3D printer is broken and build night is tomorrow. They want an extra pair of hands for about 45 minutes to take the extruder apart.',
+        textAt: h(14), textBody: 'okay, picture this: you, me, a broken 3D printer, 45 min tonight. I will owe you forever. find me in the club room or the first floor booths',
+        requiresMet: true,
+        line: 'Okay, picture this: you, me, and a very broken 3D printer. Forty-five minutes of your time tonight. Please?',
+        need: { kind: 'time', minutes: 45 },
+        reward: { rel: 8, stress: 3 },
+        doneMemory: 'The player gave up their evening to help me fix the printer. Build night is back on.',
+        failedMemory: 'The player said they would help fix the printer and never showed.',
+      },
+    ],
     startRel: 40,
     startNote: 'Have not met yet.',
     battery: 8,
@@ -245,6 +295,19 @@ export const AGENTS: AgentDef[] = [
         reward: { rel: 8, knowledge: 12 },
         attendedMemory: 'The player showed up for the study duel and kept up with me. Annoying. Impressive.',
         missedMemory: 'The player dodged the study duel. Typical.',
+      },
+    ],
+    favors: [
+      {
+        id: 'dev_flashcards', label: 'Quiz Dev on his flashcards', day: 1, from: h(14), to: h(23),
+        ask: 'He wants someone to read his CH 101 flashcards aloud and quiz him for 20 minutes. He would never call it help.',
+        textAt: h(19, 15), textBody: 'need someone to read flashcards at me. 20 min. third floor lounge. this is not me asking for help',
+        requiresMet: true,
+        line: 'I need someone to read flashcards at me for twenty minutes. This is not me asking for help.',
+        need: { kind: 'time', minutes: 20 },
+        reward: { rel: 5, knowledge: 3 },
+        doneMemory: 'The player quizzed me on flashcards and caught two I got wrong. Useful.',
+        failedMemory: 'The player agreed to quiz me and then disappeared.',
       },
     ],
     startRel: 35,
@@ -330,6 +393,8 @@ export const AGENTS: AgentDef[] = [
 export const AGENT_BY_ID: Record<string, AgentDef> = Object.fromEntries(AGENTS.map((a) => [a.id, a]));
 export const ALL_INVITES: InviteDef[] = AGENTS.flatMap((a) => a.invites);
 export const INVITE_OWNER: Record<string, string> = Object.fromEntries(AGENTS.flatMap((a) => a.invites.map((i) => [i.id, a.id])));
+export const ALL_FAVORS: FavorDef[] = AGENTS.flatMap((a) => a.favors ?? []);
+export const FAVOR_OWNER: Record<string, string> = Object.fromEntries(AGENTS.flatMap((a) => (a.favors ?? []).map((f) => [f.id, a.id])));
 
 export const CROWD_LINES = [
   'Sorry, running late for class!',

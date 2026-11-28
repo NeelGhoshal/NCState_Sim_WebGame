@@ -3,12 +3,14 @@
 // failure. Never applies state itself: callers pass results to the engine.
 import { AGENT_BY_ID, AGENTS, ALL_INVITES } from '../data/agents';
 import { factForPrompt } from '../engine/rumors';
+import { FAVOR_BY_ID, draftKey } from '../engine/favors';
+import { MAPS } from '../maps/index';
 import { recallMemories } from '../engine/memory';
 import { N } from '../data/names';
 import { type AgentTurn, type Reflection, allowedActions, agentHere, fmtTime, upcoming } from '../engine/engine';
 import type { GameState } from '../engine/state';
 import { post, type CallUsage } from './gateway';
-import { validateTurn } from './schema';
+import { validateTurn, validateTexts, type TextPurpose } from './schema';
 import { fallbackTurn, fallbackReflection, fallbackRecap, fallbackEpilogue } from './fallback';
 import { blocked } from './filter';
 
@@ -64,6 +66,10 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
     }),
     facts: (allowed.argsFor.share_info ?? []).map((fid) => ({ id: fid, text: factForPrompt(s, id, fid) })),
     gift: def.gift && allowed.argsFor.give ? { id: def.gift.id, label: def.gift.label } : null,
+    favors: (allowed.argsFor.ask_favor ?? []).map((fid) => {
+      const f = FAVOR_BY_ID[fid];
+      return { id: fid, label: f.label, ask: f.ask, by: f.to };
+    }),
     history: history.slice(-12),
     playerText,
   });
@@ -110,4 +116,55 @@ export async function directorEpilogue(s: GameState): Promise<{ closing: string;
   });
   if (!res) { s.usage.fallbacks++; return { ...fallbackEpilogue(s), source: 'fallback' }; }
   return { closing: res.closing, characters: res.characters, source: 'llm' };
+}
+
+/** Texts a character is scheduled to send later today that have no draft yet. */
+function textsToDraft(s: GameState, id: string): TextPurpose[] {
+  const def = AGENT_BY_ID[id];
+  const out: TextPurpose[] = [];
+  for (const inv of def.invites) {
+    if (inv.day !== s.day || inv.textAt === undefined || inv.textAt <= s.minute) continue;
+    if (s.invites[inv.id].status !== 'unoffered' || (inv.requires && s.invites[inv.requires].status !== 'attended')) continue;
+    out.push({
+      key: draftKey({ kind: 'invite', id: inv.id }), kind: 'invite', sendAt: inv.textAt, times: [inv.from, inv.to], scripted: inv.textBody,
+      about: `Inviting the player to ${inv.label}, today from ${fmtTime(inv.from)} to ${fmtTime(inv.to)}, at ${MAPS[inv.mapId].name}.`,
+    });
+  }
+  for (const f of def.favors ?? []) {
+    if (f.day !== s.day || f.textAt === undefined || f.textAt <= s.minute || s.favors[f.id].status !== 'unoffered') continue;
+    out.push({
+      key: draftKey({ kind: 'favor', id: f.id }), kind: 'favor', sendAt: f.textAt, times: [f.to], scripted: f.textBody,
+      about: `Asking the player a favor: ${f.label}. ${f.ask} Needed by ${fmtTime(f.to)}.`,
+    });
+  }
+  return out.filter((t) => !s.drafts[t.key]);
+}
+
+/**
+ * Has the model word today's scheduled texts, one call per character, in the background. The
+ * engine sends each text at its own time and uses a draft only if one arrived and passed both
+ * checks; otherwise it sends the scripted body. Run at the start of each day and after loading.
+ */
+export async function draftTexts(s: GameState): Promise<number> {
+  const jobs = AGENTS.map((def) => ({ def, texts: textsToDraft(s, def.id) })).filter((j) => j.texts.length);
+  const done = await Promise.all(jobs.map(async ({ def, texts }) => {
+    const a = s.agents[def.id];
+    const res = await ask<{ texts: Record<string, string>; warnings: string[] }>(s, '/api/agent/texts', {
+      university: N.university, day: s.day, player: player(s),
+      agent: {
+        id: def.id, name: def.name, pronouns: def.pronouns, persona: def.persona, speech: def.speech, rel: a.rel, note: a.note,
+        memories: recallMemories(a.memories, texts.map((t) => t.about).join(' '), s, 5),
+      },
+      texts,
+    });
+    const checked = res ? validateTexts(res.texts, texts) : null;
+    if (!checked?.ok) { s.usage.fallbacks++; return 0; }
+    let n = 0;
+    for (const [k, body] of Object.entries(checked.value)) {
+      if (blocked(body)) continue;
+      s.drafts[k] = body; n++;
+    }
+    return n;
+  }));
+  return done.reduce((x, y) => x + y, 0);
 }

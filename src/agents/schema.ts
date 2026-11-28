@@ -76,6 +76,39 @@ export function validateReflection(raw: string): Checked<Reflection> {
   }
 }
 
+const CLOCK = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b/gi;
+
+/** Clock times mentioned in text, as minutes into a 12-hour cycle (so "6pm" and "6:00" match). */
+export function clockTimes(text: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of text.matchAll(CLOCK)) {
+    const h = Number(m[1] ?? m[4]), mm = Number(m[2] ?? m[5] ?? 0);
+    if (h >= 1 && h <= 24 && mm < 60) out.add((h % 12) * 60 + mm);
+  }
+  return out;
+}
+
+export interface TextPurpose { key: string; kind: 'invite' | 'favor'; about: string; sendAt: number; times: number[]; scripted: string }
+
+/**
+ * Drafted text wording. Keeps only the keys that were asked for, trimmed, that mention no clock
+ * time the engine did not give. Mirrors validate_texts in ai/app/validate.py.
+ */
+export function validateTexts(texts: unknown, purposes: TextPurpose[]): Checked<Record<string, string>> {
+  if (!texts || typeof texts !== 'object' || Array.isArray(texts)) return { ok: false, error: 'not an object' };
+  const src = texts as Record<string, unknown>;
+  const value: Record<string, string> = {};
+  const warnings: string[] = [];
+  for (const t of purposes) {
+    const body = str(src[t.key], 240).replace(/^["'\s]+|["'\s]+$/g, '');
+    if (!body) { warnings.push(`${t.key}: missing`); continue; }
+    const allowed = new Set([...t.times.map((m) => m % 720), ...clockTimes(t.about)]);
+    if ([...clockTimes(body)].some((m) => !allowed.has(m))) { warnings.push(`${t.key}: mentions a time the game did not give`); continue; }
+    value[t.key] = body;
+  }
+  return Object.keys(value).length ? { ok: true, value, warnings } : { ok: false, error: 'no usable texts' };
+}
+
 export function validateRecap(raw: string): Checked<{ recap: string; hook: string }> {
   try {
     const o = extractJson(raw) as Record<string, unknown>;

@@ -42,7 +42,7 @@ game state between calls: the client sends a snapshot with each request.
 
 ```
 ai/                          Python AI service
-  app/main.py                FastAPI routes: /api/llm/status, /api/agent/turn, /api/agent/reflect,
+  app/main.py                FastAPI routes: /api/llm/status, /api/agent/turn, /api/agent/reflect, /api/agent/texts,
                              /api/director/recap, /api/director/epilogue. create_app() takes a fake chat for tests.
   app/models.py              Request bodies (pydantic). Must match the payloads built in src/agents/runtime.ts.
   app/prompts.py             Prompt builders
@@ -65,6 +65,7 @@ src/engine/                  Pure TypeScript. No DOM, no Phaser, no network.
   schedule.ts, grid.ts       Agent locations by time; pathfinding
   roads.ts                   Street graph from OSM centrelines: junctions, signals, crosswalks, routes (the Wolfline loop)
   rumors.ts                  Who knows which fact; gossip between co-located characters; telling
+  favors.ts                  Favors characters ask (window, cost, reward, deadline); sending texts with model drafts
   memory.ts                  Which memories a character brings to a conversation
   util.ts                    clamp, memories, relationships, and `chance` (stable hash; the engine's only randomness)
   mapBuilder.ts, types.ts    Code-built tile maps

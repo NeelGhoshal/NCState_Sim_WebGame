@@ -10,6 +10,7 @@ import { type GameState, DAY_END, DAYS, WAKE, PLAYER_CLASS, BUCKET } from './sta
 import type { Pt } from './types';
 import { type Ev, type Result, addMemory, changeRel, clamp, logEvent } from './util';
 import { factsKnownBy, gossipTick, learnFact } from './rumors';
+import { FAVOR_BY_ID, askFavor, closeDayFavors, completeFavor, favorBlocker, favorTick, offerableFavors, sendText } from './favors';
 
 export { type Ev, type Result, addMemory, changeRel, clamp, logEvent } from './util';
 
@@ -93,15 +94,14 @@ function tick(s: GameState, evs: Ev[]) {
     if (inv.day !== s.day) continue;
     const st = s.invites[inv.id];
     if (inv.textAt === s.minute && inviteOfferable(s, inv)) {
-      const owner = INVITE_OWNER[inv.id];
       st.status = 'pending';
-      s.texts.push({ from: owner, day: s.day, minute: s.minute, body: inv.textBody, read: false });
-      evs.push({ kind: 'text', text: `${AGENT_BY_ID[owner].name}: ${inv.textBody}` });
+      sendText(s, INVITE_OWNER[inv.id], { kind: 'invite', id: inv.id }, inv.textBody, evs);
     }
     if (st.status === 'unoffered' || st.status === 'attended' || st.status === 'missed') continue;
     if (s.minute > inv.from && s.minute <= inv.to && nearSpot(s, inv.mapId, inv.spot, inv.radius)) st.presentMin++;
     if (s.minute === inv.to) finishInvite(s, inv, evs);
   }
+  favorTick(s, evs);
   gossipTick(s, evs);
 }
 
@@ -380,6 +380,8 @@ export function allowedActions(s: GameState, id: string): Allowed {
   const facts = factsKnownBy(s, id).filter((f) => !a.shared.includes(f) && !s.knownFacts.includes(f));
   if (facts.length) { actions.push('share_info'); argsFor.share_info = facts; }
   if (def.gift && a.giftDay !== s.day) { actions.push('give'); argsFor.give = [def.gift.id]; }
+  const favors = offerableFavors(s, id);
+  if (favors.length) { actions.push('ask_favor'); argsFor.ask_favor = favors; }
   return { actions, argsFor };
 }
 
@@ -392,7 +394,7 @@ export interface AgentTurn {
   memory: string;
 }
 
-export interface Applied { notes: string[]; inviteId?: string; end: boolean }
+export interface Applied { notes: string[]; inviteId?: string; favorId?: string; end: boolean }
 
 /** Applies a validated agent turn. The engine decides what each action is worth. */
 export function applyAgentTurn(s: GameState, id: string, turn: AgentTurn): Applied {
@@ -420,6 +422,10 @@ export function applyAgentTurn(s: GameState, id: string, turn: AgentTurn): Appli
     s.notes.push(`${def.name.split(' ')[0]}: ${fact.text}`);
     learnFact(s, id, arg);
     out.notes.push('Saved to Notes on your phone. You can pass it on in a conversation.');
+  } else if (turn.action === 'ask_favor') {
+    askFavor(s, arg);
+    out.favorId = arg;
+    out.notes.push(`${def.name.split(' ')[0]} asked a favor: ${FAVOR_BY_ID[arg].label}, by ${fmtTime(FAVOR_BY_ID[arg].to)}.`);
   } else if (turn.action === 'give' && def.gift) {
     a.giftDay = s.day;
     s.energy = clamp(s.energy + def.gift.energy, 0, 100);
@@ -440,6 +446,30 @@ export function respondInvite(s: GameState, inviteId: string, accept: boolean): 
   addMemory(s, owner, accept ? `The player said yes to ${inv.label}.` : `The player said no to ${inv.label}.`, accept ? 5 : 4);
   logEvent(s, `${accept ? 'Said yes to' : 'Turned down'}: ${inv.label}`);
   return accept ? `You said yes: ${inv.label} at ${fmtTime(inv.from)}.` : `You turned down ${inv.label}.`;
+}
+
+/**
+ * Does a favor in person: hands over the item, or spends the time with them. Saying yes first
+ * is optional; doing it answers the request.
+ */
+export function doFavor(s: GameState, id: string): Result {
+  const why = favorBlocker(s, id);
+  if (why) return fail(why);
+  const f = FAVOR_BY_ID[id];
+  const events: Ev[] = [];
+  if (f.need.kind === 'item') {
+    s.flags[f.need.flag]--;
+    events.push(...advance(s, 2));
+  } else {
+    events.push(...advance(s, f.need.minutes));
+    s.energy = clamp(s.energy - f.need.minutes * 0.06, 0, 100);
+  }
+  // A deadline can pass while helping; only finish if the request is still open.
+  const st = s.favors[id].status;
+  if (st !== 'pending' && st !== 'accepted') return { ok: false, msg: 'You ran out of time.', events };
+  completeFavor(s, id, events);
+  const cost = f.need.kind === 'item' ? `You hand over ${f.need.item}.` : `${f.need.minutes} minutes.`;
+  return { ok: true, msg: `${f.label}. ${cost}`, events };
 }
 
 // ---------------------------------------------------------------- night
@@ -471,6 +501,7 @@ export function sleep(s: GameState, passedOut = false): { hours: number } {
   }
   if (passedOut) { s.energy = clamp(s.energy - 10, 0, 100); s.stress = clamp(s.stress + 10, 0, 100); }
   s.hunger = clamp(s.hunger + hours * 2, 0, 100);
+  closeDayFavors(s);
   logEvent(s, passedOut ? `Crashed at 2 AM (${hours} hours of sleep)` : `Slept ${hours} hours`);
   for (const id of Object.keys(s.agents)) {
     const def = AGENT_BY_ID[id];
