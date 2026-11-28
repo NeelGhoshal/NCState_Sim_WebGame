@@ -2,7 +2,11 @@ import { ctx, bus, save } from '../core';
 import { AGENT_BY_ID, AGENTS, ALL_INVITES, FACTS, FAVOR_OWNER, INVITE_OWNER } from '../data/agents';
 import { fmtTime, fmtMoney, upcoming, nextEventMinute, advance, respondInvite, agentHere } from '../engine/engine';
 import { BUCKET, DAY_END, type GameState, type TextMsg } from '../engine/state';
-import { FAVOR_BY_ID, openFavors, respondFavor } from '../engine/favors';
+import { FAVOR_BY_ID, favorDeadline, openFavors, respondFavor } from '../engine/favors';
+import { summarize } from '../engine/session';
+import { VOTE_BY_ID, castVote, isMember, optionLabel, voteOpen, voterName } from '../engine/votes';
+import { VOTES } from '../data/votes';
+import { voteReasons } from '../agents/runtime';
 import { MAPS } from '../maps/index';
 import { llmStatus } from '../agents/gateway';
 import { el, esc, root, setModal } from './dom';
@@ -73,7 +77,7 @@ function textDetails(t: TextMsg): string {
     const f = FAVOR_BY_ID[ref.id];
     if (!f) return '';
     const cost = f.need.kind === 'item' ? f.need.item : `${f.need.minutes} minutes, in person`;
-    return `<br><span class="muted">🤝 ${esc(f.label)} · by ${fmtTime(f.to)} · ${esc(cost)}</span><br>${favorButtons(f.id)}`;
+    return `<br><span class="muted">🤝 ${esc(f.label)} · by ${fmtTime(favorDeadline(ctx.state!, f))} · ${esc(cost)}</span><br>${favorButtons(f.id)}`;
   }
   return '';
 }
@@ -95,9 +99,9 @@ function body(): string {
       const owed = openFavors(s).map((f) => {
         const who = AGENT_BY_ID[FAVOR_OWNER[f.id]].name.split(' ')[0];
         const cost = f.need.kind === 'item' ? `give ${who} ${f.need.item}` : `${f.need.minutes} min with ${who}`;
-        return `<li><b>by ${fmtTime(f.to)}</b> ${esc(f.label)}<br><span class="muted">${esc(cost)}</span> ${favorButtons(f.id)}</li>`;
+        return `<li><b>by ${fmtTime(favorDeadline(s, f))}</b> ${esc(f.label)}<br><span class="muted">${esc(cost)}</span> ${favorButtons(f.id)}</li>`;
       }).join('');
-      return `<h3>Schedule · Day ${s.day}</h3><ul>${ups}</ul>${owed ? `<h3>Favors</h3><ul>${owed}</ul>` : ''}<h3>People you know</h3><ul>${people}</ul>`;
+      return `<h3>Schedule · Day ${s.day}</h3><ul>${ups}</ul>${owed ? `<h3>Favors</h3><ul>${owed}</ul>` : ''}${votesHtml(s)}<h3>People you know</h3><ul>${people}</ul>`;
     }
     case 'texts': {
       const texts = visibleTexts();
@@ -126,6 +130,7 @@ function body(): string {
       return `<h3>Model</h3><p>${st.configured ? `Provider: <b>${esc(st.provider!)}</b><br>small: ${esc(st.models!.small)}<br>large: ${esc(st.models!.large)}` : st.server ? 'Scripted mode. The Python AI service is running but has no key: add one to <code>.env.local</code> and restart <code>npm run dev</code>.' : 'Scripted mode. The Python AI service (<code>ai/</code>) is not running. Start it with <code>npm run dev</code>.'}</p>
         <h3>Usage this episode</h3><ul><li>Dialogue (small): ${tok(u.small)}</li><li>Reflection and director (large): ${tok(u.large)}</li><li>Fallbacks to scripts: ${u.fallbacks}</li>
         <li>Total tokens: <b>${(u.small.promptTokens + u.small.completionTokens + u.large.promptTokens + u.large.completionTokens).toLocaleString()}</b></li></ul>
+        ${sessionHtml(s)}
         <h3>Controls</h3><p class="muted">WASD or arrows to walk · click to walk there · E to talk or use · P phone · M map overview · mouse wheel to zoom · Esc to close</p>`;
     }
   }
@@ -161,6 +166,10 @@ function render() {
     box.querySelector<HTMLButtonElement>('.yes')!.onclick = () => { respondFavor(s, id, true); save(); render(); bus.emit('state'); };
     box.querySelector<HTMLButtonElement>('.no')!.onclick = () => { respondFavor(s, id, false); save(); render(); bus.emit('state'); };
   });
+  panel.querySelectorAll<HTMLButtonElement>('[data-vote]').forEach((b) => (b.onclick = () => {
+    castVote(s, b.dataset.vote!, b.dataset.opt!); save(); render(); bus.emit('state');
+  }));
+  panel.querySelector<HTMLButtonElement>('[data-export]')?.addEventListener('click', () => exportSession(s));
   panel.querySelector<HTMLButtonElement>('.x')!.onclick = closePhone;
   root().appendChild(panel);
 }
@@ -177,3 +186,59 @@ function toldList(s: GameState): string {
     return `<li>${esc(f?.text ?? r.fact)} <span class="muted">to ${esc(AGENT_BY_ID[r.to]?.name ?? r.to)}, day ${r.day} ${fmtTime(r.minute)}</span></li>`;
   }).join('')}</ul>`;
 }
+
+/** Club votes: open ones you can vote in (if you joined), and results with each voter's reason. */
+function votesHtml(s: GameState): string {
+  const items = VOTES.filter((v) => (s.day === v.day && s.minute >= v.opens) || (s.votes[v.id]?.status === 'settled' && s.day <= v.day + 1)).map((v) => {
+    const st = s.votes[v.id];
+    const lead = AGENT_BY_ID[v.lead].name.split(' ')[0];
+    if (st.status === 'settled' && st.result) {
+      const tally = v.options.map((o) => `${esc(o.label)}: ${st.tally?.[o.id] ?? 0}`).join(' · ');
+      const reasons = v.voters.filter((id) => st.ballots?.[id]).map((id) =>
+        `<li><b>${esc(voterName(v, id))}</b> <span class="muted">${esc(optionLabel(v, st.ballots![id]))}</span>${st.reasons?.[id] ? `<br>${esc(st.reasons[id])}` : ''}</li>`).join('');
+      const you = st.ballots?.player ? `<br><span class="muted">Your vote: ${esc(optionLabel(v, st.ballots.player))}</span>` : '';
+      const effect = v.options.find((o) => o.id === st.result)!.effectText;
+      return `<li><b>${esc(v.question)}</b><br>Result: <b>${esc(optionLabel(v, st.result))}</b> <span class="muted">(${effect})</span><br><span class="muted">${tally}</span>${you}<ul class="reasons">${reasons}</ul></li>`;
+    }
+    if (!voteOpen(s, v)) return '';
+    const argued = Object.entries(st.lobbied).map(([id, o]) => `${esc(voterName(v, id).split(' ')[0])}: ${esc(optionLabel(v, o))}`).join(', ');
+    const ballot = isMember(s, v)
+      ? `<br>${v.options.map((o) => `<button data-vote="${v.id}" data-opt="${o.id}" ${st.ballot === o.id ? 'disabled' : ''}>${st.ballot === o.id ? 'Your vote: ' : 'Vote: '}${esc(o.label)}</button>`).join(' ')}`
+      : `<br><span class="muted">Members vote. Talk to ${esc(lead)} or another member to argue for a project.</span>`;
+    return `<li><b>${esc(v.question)}</b> <span class="muted">${esc(lead)} counts the votes at ${fmtTime(v.closes)}</span>${argued ? `<br><span class="muted">You argued: ${argued}</span>` : ''}${ballot}</li>`;
+  }).filter(Boolean).join('');
+  return items ? `<h3>Club votes</h3><ul>${items}</ul>` : '';
+}
+
+function sessionHtml(s: GameState): string {
+  const n = summarize(s.session);
+  return `<h3>Session record</h3><p class="muted">Every character turn, reflection, text draft and vote this episode, for replay tests (<code>tests/sessions/</code>).</p>
+    <ul><li>Dialogue turns: ${n.turns} (${n.llm} model, ${n.fallback} scripted)</li><li>Reflections: ${n.reflections} · text drafts: ${n.texts} · votes: ${n.votes}</li>
+    ${s.session.dropped ? `<li class="muted">${s.session.dropped} oldest entries dropped to save space</li>` : ''}</ul>
+    <button data-export>Export session (JSON)</button>`;
+}
+
+/** Downloads the session record as a JSON file. */
+function exportSession(s: GameState) {
+  const data = { ...s.session, exported: new Date().toISOString(), summary: summarize(s.session), usage: s.usage, model: llmStatus().provider };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `session-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}-day${s.day}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// Once a vote is settled, ask the model for each voter's reason in the background (words only).
+bus.on('state', () => {
+  const s = ctx.state;
+  if (!s) return;
+  for (const id of Object.keys(s.votes)) {
+    const st = s.votes[id];
+    if (st.status === 'settled' && !st.reasonsAsked && VOTE_BY_ID[id]) {
+      void voteReasons(s, id).then(() => { if (ctx.state === s) { save(); if (open) render(); } });
+    }
+  }
+});

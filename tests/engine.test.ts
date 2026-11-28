@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { newGame, migrate, type GameState, WAKE, PLAYER_CLASS, validTraits } from '../src/engine/state';
+import { newGame, migrate, type GameState, WAKE, validTraits } from '../src/engine/state';
+import { CLASS_BY_ID, CLASSES } from '../src/data/classes';
 import {
   advance, buy, study, sleep, attendClass, spendExchange, talkCheck, applyAgentTurn, respondInvite,
   busRunning, boardBus, leaveBus, passTime, struckByCar, parkCar, redLightTicket, RED_LIGHT_FINE, allowedActions, walkTime,
+  upcoming, swipedIn,
 } from '../src/engine/engine';
 import { MAPS } from '../src/maps/index';
 import { BUS_STOPS } from '../src/maps/campus';
@@ -54,9 +56,29 @@ describe('engine', () => {
   it('dining halls use swipes and complete the bucket item', () => {
     const s = fresh();
     s.minute = 12 * 60;
-    for (const d of ['fountain', 'clark', 'case']) expect(buy(s, d, `${d}-meal`).ok).toBe(true);
+    expect(buy(s, 'fountain', 'fountain-swipe').ok).toBe(true);
+    for (const d of ['clark', 'case']) expect(buy(s, d, `${d}-meal`).ok).toBe(true);
     expect(s.swipes).toBe(4);
     expect(s.bucket.dining).toBe(true);
+  });
+
+  it('Fountain: one swipe at the door covers every station until the meal ends', () => {
+    const s = fresh();
+    s.minute = 12 * 60;
+    expect(buy(s, 'fountain', 'fountain-burger').ok).toBe(false); // not swiped in
+    expect(buy(s, 'fountain', 'fountain-swipe').ok).toBe(true);
+    expect(s.swipes).toBe(6);
+    expect(buy(s, 'fountain', 'fountain-swipe').ok).toBe(false); // already in for lunch
+    const h0 = s.hunger;
+    expect(buy(s, 'fountain', 'fountain-burger').ok).toBe(true);
+    expect(buy(s, 'fountain', 'fountain-cookie').ok).toBe(true);
+    expect(s.swipes).toBe(6);
+    expect(s.hunger).toBeLessThan(h0);
+    s.minute = 17 * 60; // dinner: a new meal period needs a new swipe
+    expect(swipedIn(s, 'fountain')).toBe(false);
+    expect(buy(s, 'fountain', 'fountain-salad').ok).toBe(false);
+    s.swipes = 0;
+    expect(buy(s, 'fountain', 'fountain-swipe').ok).toBe(false);
   });
 
   it('study costs an hour and adds knowledge', () => {
@@ -67,16 +89,51 @@ describe('engine', () => {
     expect(s.minute).toBe(9 * 60);
   });
 
-  it('class only during its window; quiz on day 3', () => {
+  it('class only during its window; CH 101 quiz on day 3', () => {
     const s = fresh();
-    expect(attendClass(s).ok).toBe(false);
-    s.minute = PLAYER_CLASS.from - 5;
-    expect(attendClass(s).ok).toBe(true);
-    expect(s.minute).toBe(PLAYER_CLASS.to);
-    expect(attendClass(s).ok).toBe(false);
-    s.day = 3; s.minute = PLAYER_CLASS.from;
-    attendClass(s);
+    const ch = CLASS_BY_ID.ch101;
+    expect(attendClass(s, 'ch101').ok).toBe(false);
+    s.minute = ch.from - 5;
+    expect(attendClass(s, 'ch101').ok).toBe(true);
+    expect(s.minute).toBe(ch.to);
+    expect(attendClass(s, 'ch101').ok).toBe(false);
+    s.day = 2; s.minute = ch.from;
+    expect(attendClass(s, 'ch101').ok).toBe(false); // MWF: no CH 101 on Tuesday
+    s.day = 3; s.minute = ch.from;
+    attendClass(s, 'ch101');
     expect(s.quizScore).not.toBeNull();
+    expect(s.exams.ch101).toBe(s.quizScore);
+  });
+
+  it('classes sit on 50-minute MWF and 75-minute TTh blocks, each with one test', () => {
+    for (const c of CLASSES) {
+      expect(c.to - c.from).toBe(c.block === 'MWF' ? 50 : 75);
+      expect(c.days).toEqual(c.block === 'MWF' ? [1, 3] : [2]);
+      expect(c.test && c.days.includes(c.test.day), c.id).toBe(true);
+      expect(MAPS.campus.interactables.some((i) => i.kind === 'class' && i.ref === c.id), c.id).toBe(true);
+    }
+    const s = fresh();
+    for (const day of [1, 2, 3]) {
+      s.day = day;
+      const today = upcoming(s).filter((u) => CLASSES.some((c) => u.label.startsWith(c.code)));
+      expect(today.length).toBe(CLASSES.filter((c) => c.days.includes(day)).length);
+    }
+    // Calculus meets for 75 minutes on Tuesday, with an exam
+    s.day = 2; s.minute = CLASS_BY_ID.ma141.from;
+    expect(attendClass(s).ok).toBe(true);
+    expect(s.minute).toBe(CLASS_BY_ID.ma141.to);
+    expect(s.exams.ma141).toBeGreaterThan(0);
+    expect(s.classAttended['ma141:2']).toBe(true);
+  });
+
+  it('old saves keep their CH 101 attendance and quiz', () => {
+    const s = fresh();
+    (s as unknown as { classAttended: Record<number, boolean> }).classAttended = { 1: true };
+    s.quizScore = 70;
+    delete (s as Partial<GameState>).exams;
+    migrate(s);
+    expect(s.classAttended['ch101:1']).toBe(true);
+    expect(s.exams.ch101).toBe(70);
   });
 
   it('sleep advances the day and ends the episode after day 3', () => {
@@ -86,6 +143,8 @@ describe('engine', () => {
     expect(s.day).toBe(2);
     expect(s.minute).toBe(WAKE);
     expect(s.energy).toBeGreaterThan(80);
+    expect(s.mapId).toBe('tucker'); // waking up in your room
+    expect(MAPS.tucker.interactables.some((i) => i.kind === 'sleep' && Math.abs(i.x - s.x) <= 1 && Math.abs(i.y - s.y) <= 2)).toBe(true);
     sleep(s); sleep(s);
     expect(s.ended).toBe(true);
   });

@@ -119,8 +119,11 @@ CAL = {"page": {"current": 1, "total": 1}, "events": [{"event": {
     "event_instances": [{"event_instance": {"start": "2026-11-17T13:00:00-05:00", "end": "2026-11-17T15:00:00-05:00"}}],
     "localist_url": "https://calendar.example/robot", "filters": {"event_types": [{"name": "Exhibit"}]}, "tags": []}},
     {"event": {"id": 8, "title": "Cancelled thing", "status": "canceled", "event_instances": [{"event_instance": {"start": "2026-11-17T13:00:00-05:00"}}]}}]}
+# fetch_rss keeps items from the last ten days of the real clock, so the recent item is dated
+# relative to now, not to NOW (a fixed date that would age out of the window).
+RECENT = datetime.now().astimezone() - timedelta(days=1)
 RSS = f"""<rss><channel>
-<item><title>Wolfpack volleyball wins</title><link>https://example/vb</link><pubDate>{NOW.strftime('%a, %d %b %Y %H:%M:%S %z')}</pubDate>
+<item><title>Wolfpack volleyball wins</title><link>https://example/vb</link><pubDate>{RECENT.strftime('%a, %d %b %Y %H:%M:%S %z')}</pubDate>
 <description>&lt;p&gt;The volleyball team won in five sets.&lt;/p&gt;</description></item>
 <item><title>Ancient story</title><link>https://example/old</link><pubDate>Mon, 01 Jan 2024 10:00:00 +0000</pubDate><description>old</description></item>
 </channel></rss>"""

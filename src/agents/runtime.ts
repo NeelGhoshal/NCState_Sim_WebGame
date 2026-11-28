@@ -4,13 +4,16 @@
 import { AGENT_BY_ID, AGENTS, ALL_INVITES } from '../data/agents';
 import { factForPrompt } from '../engine/rumors';
 import { FAVOR_BY_ID, draftKey } from '../engine/favors';
+import { openRequest } from '../engine/persuade';
+import { record as recordEntry } from '../engine/session';
+import { VOTE_BY_ID, optionLabel, setVoteReasons, voterName } from '../engine/votes';
 import { MAPS } from '../maps/index';
 import { recallMemories } from '../engine/memory';
 import { N } from '../data/names';
 import { type AgentTurn, type Reflection, allowedActions, agentHere, fmtTime, upcoming } from '../engine/engine';
 import type { GameState } from '../engine/state';
 import { post, type CallUsage } from './gateway';
-import { validateTurn, validateTexts, type TextPurpose } from './schema';
+import { validateTurn, validateTexts, validateVoteReasons, type TextPurpose } from './schema';
 import { fallbackTurn, fallbackReflection, fallbackRecap, fallbackEpilogue } from './fallback';
 import { blocked } from './filter';
 
@@ -38,6 +41,14 @@ async function ask<T>(s: GameState, path: string, body: unknown): Promise<T | nu
 }
 
 const player = (s: GameState) => ({ name: s.setup.name, pronouns: s.setup.pronouns });
+
+/** The request this turn has to answer, as the prompt sees it. The engine has already decided whether yes is possible. */
+function requestForPrompt(s: GameState, id: string) {
+  const rid = openRequest(s, id);
+  if (!rid) return null;
+  const r = s.requests[rid];
+  return { id: rid, kind: r.kind, label: r.label, ask: r.ask, canAgree: r.canAgree };
+}
 
 export async function dialogueTurn(s: GameState, id: string, history: Line[], playerText: string, exchange: number): Promise<{ turn: AgentTurn; source: Source; warnings: string[] }> {
   const def = AGENT_BY_ID[id];
@@ -70,6 +81,7 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
       const f = FAVOR_BY_ID[fid];
       return { id: fid, label: f.label, ask: f.ask, by: f.to };
     }),
+    request: requestForPrompt(s, id),
     history: history.slice(-12),
     playerText,
   });
@@ -84,15 +96,19 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
 export async function reflect(s: GameState, id: string): Promise<{ r: Reflection; source: Source }> {
   const def = AGENT_BY_ID[id];
   const today = s.agents[id].memories.filter((m) => m.day === s.day);
-  if (!today.length || def.tier !== 'core') return { r: fallbackReflection(s, id), source: 'fallback' };
+  const done = (r: Reflection, source: Source) => {
+    recordEntry(s.session, { kind: 'reflect', agent: id, day: s.day, source, reflection: { ...r } });
+    return { r, source };
+  };
+  if (!today.length || def.tier !== 'core') return done(fallbackReflection(s, id), 'fallback');
   const res = await ask<{ reflection: Reflection }>(s, '/api/agent/reflect', {
     day: s.day, agentId: id, topics: def.topics,
     player: player(s), agentName: def.name, persona: def.persona, semesterGoal: def.semesterGoal,
     rel: s.agents[id].rel, memoriesToday: today,
     tomorrowPlans: def.invites.filter((i) => i.day === s.day + 1).map((i) => `${i.label} at ${fmtTime(i.from)}`),
   });
-  if (!res) { s.usage.fallbacks++; return { r: fallbackReflection(s, id), source: 'fallback' }; }
-  return { r: res.reflection, source: 'llm' };
+  if (!res) { s.usage.fallbacks++; return done(fallbackReflection(s, id), 'fallback'); }
+  return done(res.reflection, 'llm');
 }
 
 /** Runs after sleep() has advanced the day. Recaps yesterday and teases today. */
@@ -158,13 +174,48 @@ export async function draftTexts(s: GameState): Promise<number> {
       texts,
     });
     const checked = res ? validateTexts(res.texts, texts) : null;
-    if (!checked?.ok) { s.usage.fallbacks++; return 0; }
-    let n = 0;
-    for (const [k, body] of Object.entries(checked.value)) {
-      if (blocked(body)) continue;
-      s.drafts[k] = body; n++;
+    const kept: Record<string, string> = {};
+    if (checked?.ok) {
+      for (const [k, body] of Object.entries(checked.value)) if (!blocked(body)) { s.drafts[k] = body; kept[k] = body; }
+    } else {
+      s.usage.fallbacks++;
     }
-    return n;
+    recordEntry(s.session, { kind: 'texts', agent: def.id, day: s.day, minute: s.minute, source: checked?.ok ? 'llm' : 'fallback', purposes: texts, drafts: kept });
+    return Object.keys(kept).length;
   }));
   return done.reduce((x, y) => x + y, 0);
+}
+
+/**
+ * Asks the model for each voter's one-line reason after a vote has been settled. Words only: the
+ * engine already fixed every ballot and the result. Scripted reasons stay if the call fails.
+ */
+export async function voteReasons(s: GameState, voteId: string): Promise<Source> {
+  const st = s.votes[voteId];
+  const def = VOTE_BY_ID[voteId];
+  if (!def || st?.status !== 'settled' || !st.ballots || st.reasonsAsked) return 'fallback';
+  st.reasonsAsked = true;
+  const voters = def.voters.filter((v) => st.ballots![v]).map((v) => {
+    const agent = AGENT_BY_ID[v];
+    const member = def.members.find((m) => m.id === v);
+    return {
+      id: v, name: voterName(def, v), persona: agent?.persona ?? member?.persona ?? '', speech: agent?.speech ?? '',
+      choice: st.ballots![v], choiceLabel: optionLabel(def, st.ballots![v]),
+      lobbied: st.lobbied[v] ? optionLabel(def, st.lobbied[v]) : '',
+    };
+  });
+  const res = await ask<{ reasons: Record<string, string>; warnings: string[] }>(s, '/api/agent/vote_reasons', {
+    university: N.university, question: def.question,
+    options: def.options.map((o) => ({ id: o.id, label: o.label })),
+    result: st.result, voters,
+  });
+  const checked = res ? validateVoteReasons(res.reasons, def.options, st.ballots) : null;
+  const ok = !!checked?.ok;
+  if (ok) {
+    const clean = Object.fromEntries(Object.entries(checked!.value).filter(([, line]) => !blocked(line)));
+    setVoteReasons(s, voteId, clean, 'llm');
+  } else {
+    s.usage.fallbacks++;
+  }
+  return ok ? 'llm' : 'fallback';
 }

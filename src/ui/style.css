@@ -106,6 +106,12 @@ code { font-family: ui-monospace, monospace; background: rgba(255,255,255,0.08);
 .tell-fact { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; width: 100%; background: #24252c; font-size: 13px; padding: 6px 10px; border-left: 3px solid #6f8fa8; }
 .tell-fact.secret { border-left-color: #cc4a3c; }
 .tell-fact small { color: #e7a39a; font-size: 11px; }
+.tell-fact.ask { border-left-color: #8fbf6f; }
+.tell-fact.ask small { color: #b9c9ae; }
+.invite.vote { flex-wrap: wrap; background: rgba(150,110,220,0.12); border-color: rgba(150,110,220,0.45); }
+.invite.vote .vote-opts { display: flex; flex-wrap: wrap; gap: 4px; }
+.invite.vote .vote-opts button { margin-left: 0; font-size: 12px; }
+.phone ul.reasons { margin: 4px 0 0 0; padding-left: 12px; }
 .say { display: flex; gap: 6px; }
 .say input { flex: 1; }
 
@@ -147,6 +153,13 @@ code { font-family: ui-monospace, monospace; background: rgba(255,255,255,0.08);
 .pips i { display: inline-block; width: 12px; height: 12px; margin-right: 2px; border-radius: 3px; background: rgba(255,255,255,0.12); }
 .pips i.on { background: var(--red); }
 .budgets { display: flex; flex-direction: column; gap: 4px; }
+.looks { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; }
+.swatch-row { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin: 3px 0; }
+.swatch-row > span { width: 52px; }
+.swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+.swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--red); }
+.look-preview canvas { width: 64px; height: 64px; image-rendering: pixelated; background: rgba(255,255,255,0.06); border-radius: 10px; }
+.screen-card { max-height: calc(100vh - 32px); overflow-y: auto; }
 .tips { line-height: 1.6; padding-left: 18px; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
 .stats div { background: rgba(255,255,255,0.05); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; }

@@ -21,6 +21,7 @@ export const N = {
     leazar: 'Leazar Hall',
     cox: 'Cox Hall',
     dabney: 'Dabney Hall',
+    sas: 'SAS Hall',
     poe: 'Poe Hall (closed site)',
     thompson: 'Thompson Hall',
     health: 'Student Health Center',
@@ -125,4 +126,20 @@ export const N = {
   ],
   // Fictional club.
   club: 'Pack Makers',
+  // Colleges and a few of their majors, for the character creator.
+  colleges: {
+    'College of Engineering': ['Mechanical Engineering', 'Computer Science', 'Civil Engineering', 'Biomedical Engineering'],
+    'College of Sciences': ['Biological Sciences', 'Chemistry', 'Mathematics', 'Physics'],
+    'College of Humanities and Social Sciences': ['Psychology', 'Communication', 'English', 'History'],
+    'Poole College of Management': ['Business Administration', 'Accounting', 'Economics'],
+    'College of Design': ['Graphic and Experience Design', 'Architecture', 'Industrial Design'],
+    'College of Agriculture and Life Sciences': ['Animal Science', 'Food Science', 'Plant Biology'],
+    'Wilson College of Textiles': ['Fashion and Textile Design', 'Textile Engineering'],
+    'College of Natural Resources': ['Environmental Sciences', 'Forest Management'],
+    'College of Education': ['Elementary Education', 'Mathematics Education'],
+  } as Record<string, string[]>,
+  // Housing the creator offers. Only Tucker Hall has an interior so far.
+  housing: {
+    tucker: 'Tucker Hall: traditional double with your roommate Maya',
+  } as Record<string, string>,
 } as const;

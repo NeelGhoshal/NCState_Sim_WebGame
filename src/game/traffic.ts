@@ -7,6 +7,7 @@
 // once they leave the area around it, so the cost depends on what is on screen, not on the map.
 import { type RoadNet, type RouteStep, pointOnEdge } from '../engine/roads';
 import type { Pt } from '../engine/types';
+import { VEHICLE } from './motion';
 
 // ---------------------------------------------------------------- signals
 
@@ -132,7 +133,7 @@ export class Traffic {
   addBus(route: BusStep[], step = 0): Vehicle {
     const st = route[step];
     const v: Vehicle = {
-      id: this.nextId++, kind: 'bus', edge: st.edge, dir: st.dir, s: st.s0, v: 0, vmax: 9.5, len: 2.8, width: 1.05,
+      id: this.nextId++, kind: 'bus', edge: st.edge, dir: st.dir, s: st.s0, v: 0, vmax: 9.5, ...VEHICLE.bus,
       next: null, x: 0, y: 0, angle: 0, braking: false, color: 0, claim: -1, wait: 0, route, step, dwell: 0,
     };
     this.place(v, true);
@@ -458,7 +459,7 @@ export class Traffic {
       const startEnd = ei * 2 + (dir > 0 ? 0 : 1);
       if (this.net.crossAt[startEnd] >= 0 && s < this.net.crossDist[startEnd] + 2) continue;
       const v: Vehicle = {
-        id: this.nextId++, kind: 'car', edge: ei, dir, s, v: 0, vmax: 8 + this.rand() * 2.5, len: 1.7, width: 0.9,
+        id: this.nextId++, kind: 'car', edge: ei, dir, s, v: 0, vmax: 7 + this.rand() * 2, ...VEHICLE.car,
         next: null, x: 0, y: 0, angle: 0, braking: false, color: Math.floor(this.rand() * CAR_COLORS), claim: -1, wait: 0,
       };
       this.place(v, true);

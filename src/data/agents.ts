@@ -132,7 +132,8 @@ export const AGENTS: AgentDef[] = [
       { id: 'maya_tuffys', text: "Maya says Tuffy's milkshakes are the best stress cure in Talley.", spread: 0.6 },
     ],
     schedule: [
-      { from: h(6), to: h(8), mapId: 'campus', spot: 'c.dorm', activity: 'heading out from Tucker Hall' },
+      { from: h(6), to: h(7, 45), mapId: 'tucker', spot: 'tk.maya.desk', activity: 'getting ready at her desk in your room' },
+      { from: h(7, 45), to: h(8), mapId: 'campus', spot: 'c.dorm', activity: 'heading out from Tucker Hall' },
       { from: h(8), to: h(12), mapId: null, activity: 'in biology lecture and lab', feed: 'Lab section ran long again. Pipettes are my nemesis.' },
       { from: h(12), to: h(13, 30), mapId: 'talley2', spot: 'f2.oneearth.seat', activity: 'eating lunch by One Earth' },
       { from: h(13, 30), to: h(15), mapId: null, activity: 'in calculus' },
@@ -140,7 +141,8 @@ export const AGENTS: AgentDef[] = [
       { from: h(18), to: h(19), mapId: 'talley2', spot: 'f2.w3.a', activity: 'having dinner in a booth' },
       { from: h(18), to: h(19), mapId: 'talley2', spot: 'f2.tuffys.line', activity: "waiting for you at Tuffy's Diner", days: [2] },
       { from: h(19), to: h(22), mapId: 'talley1', spot: 'f1.lounge.sofa', activity: 'hanging out in the first-floor lounge' },
-      { from: h(22), to: h(26), mapId: 'campus', spot: 'c.dorm', activity: 'back at Tucker Hall' },
+      { from: h(22), to: h(23), mapId: 'tucker', spot: 'tk.kitchen', activity: 'making tea in the Tucker Hall kitchen' },
+      { from: h(23), to: h(26), mapId: 'tucker', spot: 'tk.maya.desk', activity: 'back in your room at Tucker Hall' },
     ],
     invites: [
       {
@@ -282,6 +284,8 @@ export const AGENTS: AgentDef[] = [
     schedule: [
       { from: h(7), to: h(9, 30), mapId: 'talley1', spot: 'f1.pcj.t1', activity: 'doing flashcards at Port City Java' },
       { from: h(9, 30), to: h(11, 5), mapId: null, activity: 'in CH 101 at Dabney Hall', feed: 'Front row. As usual.' },
+      // Day 2 is a Tuesday: CH 101 meets MWF, so he is in his biology lab instead
+      { from: h(9, 30), to: h(11, 5), mapId: null, activity: 'in a biology lab section', days: [2] },
       { from: h(11, 5), to: h(14), mapId: null, activity: 'in other classes' },
       { from: h(14), to: h(16), mapId: 'talley2', spot: 'f2.sbux.chair', activity: 'doing problem sets at Starbucks' },
       { from: h(16), to: h(19), mapId: null, activity: 'volunteering at the hospital' },
@@ -335,7 +339,7 @@ export const AGENTS: AgentDef[] = [
     gossip: 0.85,
     pronouns: 'they/them',
     colors: { skin: '#c68e63', hair: '#5a2e8a', shirt: '#6b3a1f', pants: '#2a2a2a' },
-    persona: `A senior and the morning barista at ${T.pcj} in Talley. Knows every regular's order and most of the gossip.`,
+    persona: `A senior and the morning barista at ${T.pcj} in Talley. Knows every regular's order and most of the gossip. A longtime ${N.club} member who mostly shows up for the soldering and the snacks.`,
     speech: 'Easygoing, a little sarcastic, calls everyone "friend".',
     values: 'Kindness to service workers, good coffee, sleeping in on weekends.',
     semesterGoal: 'Graduate without working a single double shift.',

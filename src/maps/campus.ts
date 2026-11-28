@@ -10,6 +10,7 @@ import { buildRoadNet, projectToNet, routeBetween, type NetPoint, type RouteStep
 import type { BuildingMeta, BuildingStyle, GameMap, Ground, MapLine, Pt } from '../engine/types';
 import { isSolid } from '../engine/types';
 import { N } from '../data/names';
+import { CLASSES } from '../data/classes';
 import osm from '../data/campusOsm.json';
 
 interface OsmBuilding { id: string; tag: string; p: number[]; name?: string; campus?: number; levels?: number }
@@ -44,6 +45,12 @@ export const CAR_START = { x: 0, y: 0, angle: 0 };
 
 /** Outside tiles of Talley's doors, where the interior's exits land. */
 export const TALLEY_EXITS = { north: { x: 0, y: 0 }, south: { x: 0, y: 0 } };
+/** Outside tile of Tucker Hall's front door, where the hall's exit lands (and where the campus spawn is). */
+export const TUCKER_EXIT = { x: 0, y: 0 };
+/** Outside tile of Fountain Dining Hall's door. */
+export const FOUNTAIN_EXIT = { x: 0, y: 0 };
+/** Where each interior's entrance lands inside. Kept in step with src/maps/tucker.ts and fountain.ts. */
+export const TUCKER_IN = { x: 21, y: 23 }, FOUNTAIN_IN = { x: 19, y: 25 };
 
 function hash(x: number, y: number) {
   let h = (x * 73856093) ^ (y * 19349663);
@@ -201,17 +208,26 @@ export function buildCampus(): GameMap {
     TALLEY_EXITS[side] = e.out;
   }
 
-  // ---- Your room, and where you wake up
+  // ---- Tucker Hall's front door leads in to your floor (src/maps/tucker.ts), where you sleep
   const tucker = entrance(B.tucker, { x: center(B.tucker).x, y: Math.round(need(B.tucker).meta.y + need(B.tucker).meta.h) + 2 });
   b.set(tucker.door.x, tucker.door.y, 'door');
-  const tk = box(B.tucker);
-  b.interact('sleep', tk.x, tk.y, tk.w, tk.h, `${B.tucker} — your room`);
+  b.portal(tucker.door.x, tucker.door.y, 'tucker', TUCKER_IN.x, TUCKER_IN.y);
+  Object.assign(TUCKER_EXIT, tucker.out);
   b.spot('c.dorm', tucker.out.x, tucker.out.y);
 
-  // ---- Things to do
-  const dab = box(B.dabney); b.interact('class', dab.x, dab.y, dab.w, dab.h, `${B.dabney}: CH 101`, 'ch101');
+  // ---- Fountain Dining Hall: walk in, swipe at the desk, eat at the stations (src/maps/fountain.ts)
+  const fountain = entrance(B.fountain, center(B.tucker));
+  b.set(fountain.door.x, fountain.door.y, 'door');
+  b.portal(fountain.door.x, fountain.door.y, 'fountain', FOUNTAIN_IN.x, FOUNTAIN_IN.y);
+  Object.assign(FOUNTAIN_EXIT, fountain.out);
+
+  // ---- Things to do. Each class is held in its building (src/data/classes.ts).
+  for (const c of CLASSES) {
+    const r = box(c.building);
+    b.interact('class', r.x, r.y, r.w, r.h, `${c.building}: ${c.code}`, c.id);
+  }
   const lib = box(B.dhhill); b.interact('study', lib.x, lib.y, lib.w, lib.h, B.dhhill, 'library');
-  for (const [name, venue, label] of [[B.fountain, 'fountain', B.fountain], [B.clark, 'clark', B.clark], ['Case Academic Center', 'case', B.caseDining]] as const) {
+  for (const [name, venue, label] of [[B.clark, 'clark', B.clark], ['Case Academic Center', 'case', B.caseDining]] as const) {
     const r = box(name); b.interact('venue', r.x, r.y, r.w, r.h, label, venue);
   }
   for (const [i, venue] of [[1, 'brickline'], [3, 'nightowl']] as const) {

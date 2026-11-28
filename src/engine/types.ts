@@ -9,13 +9,13 @@ export type Ground =
 
 export type Obj =
   | 'tree' | 'fence' | 'counter' | 'table' | 'seatN' | 'seatS' | 'chair' | 'sofa'
-  | 'shelf' | 'fridge' | 'plant' | 'aud' | 'desk' | 'busstop' | 'ears';
+  | 'shelf' | 'fridge' | 'plant' | 'aud' | 'desk' | 'busstop' | 'ears' | 'bed';
 
 const SOLID_GROUND = new Set<Ground>(['void', 'rail', 'water', 'bldg', 'wall', 'glass', 'kitchen', 'stage']);
-const SOLID_OBJ = new Set<Obj>(['tree', 'fence', 'counter', 'table', 'shelf', 'fridge', 'plant', 'aud', 'desk', 'ears']);
+const SOLID_OBJ = new Set<Obj>(['tree', 'fence', 'counter', 'table', 'shelf', 'fridge', 'plant', 'aud', 'desk', 'ears', 'bed']);
 const OBJ_NAMES = new Set<string>([
   'tree', 'fence', 'counter', 'table', 'seatN', 'seatS', 'chair', 'sofa', 'shelf', 'fridge',
-  'plant', 'aud', 'desk', 'busstop', 'ears',
+  'plant', 'aud', 'desk', 'busstop', 'ears', 'bed',
 ]);
 export const isObj = (t: Ground | Obj): t is Obj => OBJ_NAMES.has(t);
 

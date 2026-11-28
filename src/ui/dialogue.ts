@@ -1,9 +1,12 @@
 import { ctx, bus, save } from '../core';
 import { AGENT_BY_ID, ALL_INVITES, FACTS, FAVOR_OWNER, INVITE_OWNER } from '../data/agents';
-import { favorBlocker, openFavors, respondFavor } from '../engine/favors';
+import { favorBlocker, favorDeadline, openFavors, respondFavor } from '../engine/favors';
 import { tellable, tellFact } from '../engine/rumors';
+import { askRequest, dropOpenRequests, oddsLabel, requestOptions } from '../engine/persuade';
+import { lobby, lobbyable, optionLabel } from '../engine/votes';
+import { applyRecorded } from '../engine/replay';
 import {
-  talkCheck, startConversation, spendExchange, applyAgentTurn, respondInvite, doFavor, fmtTime, EXCHANGE_MIN,
+  talkCheck, startConversation, spendExchange, respondInvite, doFavor, fmtTime, EXCHANGE_MIN,
 } from '../engine/engine';
 import { dialogueTurn, type Line, type Source } from '../agents/runtime';
 import { fallbackGreeting } from '../agents/fallback';
@@ -20,6 +23,7 @@ interface Conv {
   over: boolean;
   lastSource: Source | null;
   telling: boolean;
+  asking: boolean;
 }
 
 let conv: Conv | null = null;
@@ -30,7 +34,7 @@ export function openDialogue(id: string) {
   if (reason) { toast(reason, 'warn'); return; }
   startConversation(s, id);
   const def = AGENT_BY_ID[id];
-  conv = { id, lines: [{ who: 'agent', text: fallbackGreeting(s, id) }], exchange: 0, busy: false, replies: def.replies.slice(), over: false, lastSource: null, telling: false };
+  conv = { id, lines: [{ who: 'agent', text: fallbackGreeting(s, id) }], exchange: 0, busy: false, replies: def.replies.slice(), over: false, lastSource: null, telling: false, asking: false };
   setModal('dialogue', true);
   render();
   bus.emit('state');
@@ -38,6 +42,8 @@ export function openDialogue(id: string) {
 
 export function closeDialogue() {
   if (!conv) return;
+  // A request left unanswered (they had to leave) lapses, so it can be asked another time.
+  if (ctx.state) dropOpenRequests(ctx.state, conv.id);
   conv = null;
   document.getElementById('dialogue')?.remove();
   setModal('dialogue', false);
@@ -61,6 +67,31 @@ function tell(factId: string) {
   if (!r.ok) { conv.lines.push({ who: 'system', text: r.msg }); render(); return; }
   const said = `Did you hear this? ${f.text}`;
   void send(said, r.msg);
+}
+
+/**
+ * Ask for something. The engine records the request and has already settled whether a yes is
+ * possible; the character's next turn is the answer (agree_request or refuse_request).
+ */
+function askFor(reqId: string) {
+  const s = ctx.state!;
+  if (!conv || conv.busy || conv.over) return;
+  const o = requestOptions(s, conv.id).find((x) => x.id === reqId);
+  if (!o) return;
+  conv.asking = false;
+  if (talkCheck(s, conv.id)) { void send(o.line); return; }
+  askRequest(s, conv.id, reqId);
+  void send(o.line, `You ask: ${o.label}.`);
+}
+
+/** Argue for an option in an offscreen vote. The engine records it; the line goes to the model as speech. */
+function argueFor(voteId: string, optionId: string, label: string) {
+  const s = ctx.state!;
+  if (!conv || conv.busy || conv.over) return;
+  const line = `I think the club should build ${label}.`;
+  if (talkCheck(s, conv.id)) { void send(line); return; }
+  const note = lobby(s, voteId, conv.id, optionId);
+  void send(line, note ?? undefined);
 }
 
 async function send(text: string, note?: string) {
@@ -88,7 +119,8 @@ async function send(text: string, note?: string) {
   if (warnings.length) console.info('[agent] warnings', warnings);
   c.exchange++;
   c.lastSource = source;
-  const applied = applyAgentTurn(s, c.id, turn);
+  // Applied through the engine and kept in the session record (phone, System, Export).
+  const applied = applyRecorded(s, c.id, turn, { source, exchange: c.exchange - 1, warnings });
   c.lines.push({ who: 'agent', text: turn.say });
   for (const n of applied.notes) c.lines.push({ who: 'system', text: n });
   c.replies = turn.replies.length ? turn.replies : def.replies.slice();
@@ -172,7 +204,7 @@ function render() {
     const st = s.favors[f.id].status;
     const why = c.over || c.busy ? 'The conversation is over.' : favorBlocker(s, f.id);
     const cost = f.need.kind === 'item' ? `hand over ${f.need.item}` : `${f.need.minutes} min`;
-    const card = el(`<div class="invite favor"><span>🤝 <b>${esc(f.label)}</b> · by ${fmtTime(f.to)}${st === 'accepted' ? ' · you said yes' : ''}</span>
+    const card = el(`<div class="invite favor"><span>🤝 <b>${esc(f.label)}</b> · by ${fmtTime(favorDeadline(s, f))}${st === 'accepted' ? ' · you said yes' : ''}</span>
       <span>${st === 'pending' ? '<button class="yes">Accept</button><button class="no">Decline</button>' : ''}
       <button class="do" ${why ? `disabled title="${esc(why)}"` : ''}>Do it now (${esc(cost)})</button></span></div>`);
     card.querySelector<HTMLButtonElement>('.yes')?.addEventListener('click', () => { c.lines.push({ who: 'system', text: respondFavor(s, f.id, true) }); save(); render(); bus.emit('state'); });
@@ -190,6 +222,20 @@ function render() {
       rep.appendChild(b);
     });
   }
+  // Offscreen votes this character has a ballot in
+  for (const v of c.over ? [] : lobbyable(s, c.id)) {
+    const pushed = s.votes[v.id].lobbied[c.id];
+    const card = el(`<div class="invite vote"><span>🗳 <b>${esc(v.question)}</b> · vote at ${fmtTime(v.closes)}${pushed ? ` · you argued for ${esc(optionLabel(v, pushed))}` : ''}</span>
+      <span class="vote-opts"></span></div>`);
+    const opts = card.querySelector('.vote-opts')!;
+    for (const o of v.options) {
+      const b = el<HTMLButtonElement>(`<button ${c.busy || pushed === o.id ? 'disabled' : ''} title="${esc(o.effectText)}">Argue for ${esc(o.label)}</button>`);
+      b.onclick = () => argueFor(v.id, o.id, o.label);
+      opts.appendChild(b);
+    }
+    inv.appendChild(card);
+  }
+
   // Passing on what you have heard
   const tellBox = panel.querySelector('.tell')!;
   const options = c.over ? [] : tellable(s, c.id);
@@ -203,6 +249,21 @@ function render() {
         const b = el<HTMLButtonElement>(`<button class="tell-fact ${f.secret ? 'secret' : ''}" ${c.busy ? 'disabled' : ''}>
           <span>${esc(f.text)}</span>${f.secret ? `<small>${esc(AGENT_BY_ID[f.owner].name.split(' ')[0])} said this in private</small>` : ''}</button>`);
         b.onclick = () => tell(id);
+        tellBox.appendChild(b);
+      }
+    }
+  }
+
+  // Asking for something: the engine lists what is possible and how likely a yes is
+  const asks = c.over ? [] : requestOptions(s, c.id);
+  if (asks.length) {
+    const toggle = el<HTMLButtonElement>(`<button class="tell-toggle" ${c.busy ? 'disabled' : ''} aria-expanded="${c.asking}">${c.asking ? 'Never mind' : `Ask for something (${asks.length})`}</button>`);
+    toggle.onclick = () => { c.asking = !c.asking; c.telling = false; render(); };
+    tellBox.appendChild(toggle);
+    if (c.asking) {
+      for (const o of asks) {
+        const b = el<HTMLButtonElement>(`<button class="tell-fact ask" ${c.busy ? 'disabled' : ''}><span>${esc(o.label)}</span><small>${esc(oddsLabel(o.odds))} · you can ask once</small></button>`);
+        b.onclick = () => askFor(o.id);
         tellBox.appendChild(b);
       }
     }

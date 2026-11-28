@@ -42,12 +42,12 @@ the end screen).
 ## Phase 1 — Make the agents worth talking to
 
 - [x] Rumor network: facts spread between characters who share a place (`src/engine/rumors.ts`); the player can pass on what they learned, and a spread secret that gets back to its owner costs trust
-- [ ] Persuasion with history: extension and shift-swap requests, capped by the engine
-- [ ] Group decisions offscreen: a club vote settled by several agents
+- [x] Persuasion with history (`src/engine/persuade.ts`): ask for more time on a favor, a rain check on an invitation, or a classmate's notes for a missed class. The engine lists what is possible, sets capped odds from the relationship, favors done and failed, invitations kept and missed, earlier yeses and charisma, and rolls once (stable) whether a yes is on the table; the model only answers with `agree_request` or `refuse_request`. Shift swaps wait for a campus job
+- [x] Group decisions offscreen (`src/engine/votes.ts`, `src/data/votes.ts`): the makers club votes on its build-night project. Ballots come from engine rules (preferences, a stable roll, lobbying weighted by the relationship, won-over characters swaying offscreen members); club members vote themselves; the result posts to the feed and changes build night. The model writes each voter's one-line reason afterwards (`/api/agent/vote_reasons`), checked so it cannot contradict a ballot
 - [x] Agent-written texts and agent-initiated favors: one favor per core character (`src/engine/favors.ts`), asked in person (action `ask_favor`) or by text; the day's invitation and favor texts are worded by the model each morning (`/api/agent/texts`), checked for clock times the engine did not give, with the scripted text as fallback
 - [x] Campus knowledge retrieval: sourced cards, per-character topics, daily NC State events and news (`ai/app/rag/`)
 - [x] Importance-scored memory retrieval instead of "last eight memories" (`src/engine/memory.ts`)
-- [~] Saved-session replay as a regression test for agent behavior: a scripted three-day session test checks ranges, zero invalid actions and deterministic rumors; recording real sessions is still to do
+- [x] Saved-session replay as a regression test for agent behavior: every dialogue turn (allowed actions, the validated turn, llm or fallback, what the engine applied, a state snapshot), reflection, text draft and vote is recorded (`src/engine/session.ts`, `replay.ts`); phone → System → Export session downloads it as JSON. `tests/replay.test.ts` replays every file in `tests/sessions/` (a scripted sample is committed) and a fresh scripted session: zero invalid actions applied, numbers in range, deterministic replay. Still to do for Gate 1: record 20 real sessions with a key set and drop them in `tests/sessions/`
 - [ ] Content filter beyond the current word list; decide the age rating first
 
 **Gate 1:** Do characters surprise you without breaking state? Zero invalid actions
@@ -58,11 +58,11 @@ applied across 20 recorded sessions.
 - [x] Replace the schematic campus with footprints generated from OpenStreetMap (credit OSM, publish the data file)
 - [ ] Tiled editor pipeline for interiors; move Talley from code to Tiled maps
 - [ ] Correct Talley against the real floor plans (the current layout is from memory)
-- [ ] Residence hall interior with the roommate; one dining hall with meal swipes
+- [x] Residence hall interior with the roommate; one dining hall with meal swipes: Tucker Hall (`src/maps/tucker.ts`: your room and bed, lounge and kitchen, lobby, study room; you wake up there) and Fountain Dining Hall (`src/maps/fountain.ts`: swipe in at the front desk, one swipe per meal period covers every station)
 - [ ] Wolfline routes 30, 40 and 60 on their real intervals
 - [ ] Sprite art: layered character parts, tile set, decide tile size and art style
-- [ ] Full character creator: appearance, home, college and major, housing
-- [ ] Classes on the registrar's 50- and 75-minute blocks, with exams
+- [~] Full character creator: appearance colors (used for the player sprite), college and major, housing (only Tucker Hall so far); home not yet
+- [x] Classes on the registrar's 50- and 75-minute blocks, with exams: three classes in `src/data/classes.ts` (days 1-3 are Monday to Wednesday, so MWF classes meet on days 1 and 3 and TTh on day 2), each held in its campus building, one quiz or exam each
 
 **Gate 2:** Does walking the map make the time budget feel real? A new player can find
 Talley, a class and their room without help.

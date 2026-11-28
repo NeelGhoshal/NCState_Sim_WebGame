@@ -15,11 +15,12 @@ from . import prompts
 from .config import load_env, pick_provider
 from .content_filter import blocked
 from .gateway import Chat, Gateway, Tier, Usage
-from .models import EpilogueRequest, RecapRequest, ReflectRequest, TextsRequest, TurnRequest
+from .models import EpilogueRequest, RecapRequest, ReflectRequest, TextsRequest, TurnRequest, VoteReasonsRequest
 from .rag import Retriever, prompt_lines
 from .rag.ingest import daily_is_fresh, run_daily
 from .rag.retrieve import when
-from .validate import Invalid, validate_epilogue, validate_recap, validate_reflection, validate_texts, validate_turn
+from .validate import (Invalid, validate_epilogue, validate_recap, validate_reflection, validate_texts, validate_turn,
+                       validate_vote_reasons)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ai")
@@ -155,6 +156,24 @@ def create_app(chat: Chat | None = None, provider_info: dict | None = None,
         if not drafts:
             return failed("model output filtered", usage)
         return {"ok": True, "texts": drafts, "warnings": warnings, "usage": usage.as_dict()}
+
+    @app.post("/api/agent/vote_reasons")
+    async def vote_reasons(req: VoteReasonsRequest) -> dict:
+        """One line per voter on why they voted as they did. The engine already settled every
+        ballot and the result; this only writes the words."""
+        if not req.voters:
+            return failed("no voters", Usage())
+        raw, usage = await run(prompts.vote_reasons_messages(req), "small", 400)
+        if raw is None:
+            return failed("no model output", usage)
+        try:
+            reasons, warnings = validate_vote_reasons(raw, req.options, req.voters)
+        except Invalid as e:
+            return failed(f"invalid reasons: {e}", usage)
+        reasons = {k: v for k, v in reasons.items() if not blocked(v)}
+        if not reasons:
+            return failed("model output filtered", usage)
+        return {"ok": True, "reasons": reasons, "warnings": warnings, "usage": usage.as_dict()}
 
     @app.post("/api/director/recap")
     async def recap(req: RecapRequest) -> dict:

@@ -5,7 +5,23 @@ import { fmtTime, fmtMoney } from '../engine/engine';
 import { BUDGETS, BUCKET, DAYS, TRAIT_KEYS, TRAIT_POINTS, newGame, validTraits, type Budget, type GameState, type TraitKey, type Traits } from '../engine/state';
 import { llmStatus } from '../agents/gateway';
 import { draftTexts } from '../agents/runtime';
+import { CLASSES, DAY_NAMES } from '../data/classes';
+import { renderPerson, type PersonColors } from '../game/render';
 import { el, esc, root, setModal } from './dom';
+
+/** Sprite palettes for the creator. */
+const LOOKS: Record<keyof PersonColors, [string, string[]]> = {
+  skin: ['Skin', ['#f3d2b3', '#e0ac86', '#c68e63', '#a46b45', '#8d5a3b', '#5e3a24']],
+  hair: ['Hair', ['#1d1410', '#2b1d14', '#6b4226', '#b5793c', '#e2c27a', '#8c8c8c', '#b8333a']],
+  shirt: ['Shirt', ['#cc0000', '#ffffff', '#2f5fa8', '#2f8f6f', '#e0a020', '#6b3fa0', '#22252e']],
+  pants: ['Pants', ['#22252e', '#2b2f45', '#3d5a99', '#6b5a45', '#9a9a9a']],
+};
+
+const dayList = (days: number[]) => days.map((d) => DAY_NAMES[d]).join(' and ');
+/** The class schedule in one line per class, for the creator and the intro. */
+function scheduleHtml(): string {
+  return CLASSES.map((c) => `<li><b>${esc(c.code)}</b> ${esc(c.title)} · ${esc(c.building)} · ${dayList(c.days)}, ${fmtTime(c.from)} to ${fmtTime(c.to)}${c.test ? ` · <span class="muted">${esc(c.test.label)} on ${DAY_NAMES[c.test.day]}</span>` : ''}</li>`).join('');
+}
 
 /**
  * Has the model word the day's scheduled texts in the background. Never awaited: the earliest
@@ -72,17 +88,30 @@ export function showCreator() {
   const traits = Object.fromEntries(TRAIT_KEYS.map((k) => [k, 1])) as Traits;
   Object.assign(traits, { athletics: 4, academics: 5, charisma: 5, creativity: 3, discipline: 5, streetSmarts: 4 });
   let budget: Budget = 'steady';
+  const look: PersonColors = { skin: '#c68e63', hair: '#2b1d14', shirt: '#cc0000', pants: '#22252e' };
+  const colleges = Object.keys(N.colleges);
   const s = screen(`
     <h2>Create your student</h2>
     <div class="form">
       <label>Name <input id="name" maxlength="24" value="Alex" /></label>
       <label>Pronouns <select id="pron"><option>they/them</option><option>she/her</option><option>he/him</option></select></label>
     </div>
+    <h3>Studies and housing</h3>
+    <div class="form">
+      <label>College <select id="college">${colleges.map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>
+      <label>Major <select id="major"></select></label>
+      <label>Housing <select id="housing">${Object.entries(N.housing).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('')}
+        <option disabled>Apartments and off-campus housing: a later phase</option></select></label>
+    </div>
+    <h3>Appearance</h3>
+    <div class="looks"><div class="swatches"></div><div class="look-preview"></div></div>
     <h3>Traits <span class="muted" id="pts"></span></h3>
     <div class="traits"></div>
     <h3>Budget for the three days</h3>
     <div class="budgets">${(Object.keys(BUDGETS) as Budget[]).map((b) => `<label><input type="radio" name="budget" value="${b}" ${b === budget ? 'checked' : ''}/> ${esc(BUDGETS[b].label)}</label>`).join('')}</div>
-    <p class="fine">Your home is Tucker Hall on Central Campus. You take CH 101 at Dabney Hall, 10:15 AM each day. Quiz on day 3.</p>
+    <h3>Your classes</h3>
+    <ul class="small">${scheduleHtml()}</ul>
+    <p class="fine">The three days are a Monday, Tuesday and Wednesday. Monday/Wednesday classes run 50 minutes, Tuesday ones 75. Every class is in its building on the map; press O to find it.</p>
     <div class="row"><button id="back">Back</button><button class="primary" id="go">Start day 1</button></div>`);
   const box = s.querySelector('.traits')!;
   const spent = () => TRAIT_KEYS.reduce((a, k) => a + traits[k] - 1, 0);
@@ -99,6 +128,26 @@ export function showCreator() {
     s.querySelector('#pts')!.textContent = `${TRAIT_POINTS - spent()} of ${TRAIT_POINTS} points left`;
   };
   draw();
+  const college = s.querySelector<HTMLSelectElement>('#college')!, major = s.querySelector<HTMLSelectElement>('#major')!;
+  const majors = () => { major.innerHTML = N.colleges[college.value].map((m) => `<option>${esc(m)}</option>`).join(''); };
+  college.onchange = majors;
+  majors();
+  const sw = s.querySelector('.swatches')!, preview = s.querySelector('.look-preview')!;
+  const drawLook = () => {
+    sw.innerHTML = '';
+    for (const k of Object.keys(LOOKS) as (keyof PersonColors)[]) {
+      const row = el(`<div class="swatch-row"><span>${LOOKS[k][0]}</span></div>`);
+      for (const col of LOOKS[k][1]) {
+        const b = el(`<button class="swatch ${look[k] === col ? 'on' : ''}" style="background:${col}" title="${col}"></button>`) as HTMLButtonElement;
+        b.onclick = () => { look[k] = col; drawLook(); };
+        row.appendChild(b);
+      }
+      sw.appendChild(row);
+    }
+    preview.innerHTML = '';
+    preview.appendChild(renderPerson(look));
+  };
+  drawLook();
   s.querySelectorAll<HTMLInputElement>('input[name=budget]').forEach((r) => (r.onchange = () => { budget = r.value as Budget; }));
   s.querySelector<HTMLButtonElement>('#back')!.onclick = showTitle;
   s.querySelector<HTMLButtonElement>('#go')!.onclick = () => {
@@ -106,7 +155,10 @@ export function showCreator() {
     const pronouns = s.querySelector<HTMLSelectElement>('#pron')!.value;
     if (!validTraits(traits)) return;
     clearSave();
-    ctx.state = newGame({ name, pronouns, traits: { ...traits }, budget });
+    ctx.state = newGame({
+      name, pronouns, traits: { ...traits }, budget,
+      college: college.value, major: major.value, housing: s.querySelector<HTMLSelectElement>('#housing')!.value, look: { ...look },
+    });
     save();
     startDrafting(ctx.state);
     bus.emit('map'); bus.emit('state');
@@ -119,12 +171,15 @@ function showIntro() {
   const sc = screen(`
     <p class="eyebrow">Episode 1 · Day 1</p>
     <h2>First week</h2>
-    <p class="lead">It is 8:00 AM outside Tucker Hall, ${esc(s.setup.name)}. Class is at 10:15 in Dabney Hall, north of the tracks. ${esc(N.bldg.talley)} is just up the sidewalk, and everyone seems to end up there eventually.</p>
+    <p class="lead">It is 8:00 AM on Monday, ${esc(s.setup.name)}, and you are in your room in ${esc(N.bldg.tucker)}${s.setup.major ? `, a first-year in ${esc(s.setup.major)}` : ''}. Your roommate Maya has already left. ${esc(N.bldg.talley)} is a short walk away, and everyone seems to end up there eventually.</p>
+    <h3>Today</h3>
+    <ul class="small">${CLASSES.filter((c) => c.days.includes(1)).map((c) => `<li><b>${fmtTime(c.from)}</b> ${esc(c.code)} in ${esc(c.building)}${c.test?.day === 1 ? ` (${esc(c.test.label)})` : ''}</li>`).join('')}</ul>
     <ul class="tips">
       <li><b>WASD</b> or arrows to walk, or click where you want to go. The clock only moves when you do something.</li>
       <li><b>E</b> to talk to people and use things. Each exchange costs 5 minutes.</li>
       <li><b>P</b> opens your phone: schedule, texts, and scrolling to skip time.</li>
-      <li>Go home to Tucker Hall to sleep. If you are still out at 2 AM, you crash.</li>
+      <li><b>O</b> opens Go to: classes, dining halls, Talley and your room. Swipe in at the front desk of ${esc(N.bldg.fountain)}, then eat at any station.</li>
+      <li>Go home to your bed in ${esc(N.bldg.tucker)} to sleep. If you are still out at 2 AM, you crash.</li>
     </ul>
     <div class="row"><button class="primary" id="go">Start</button></div>`);
   sc.querySelector<HTMLButtonElement>('#go')!.onclick = closeScreen;
@@ -164,7 +219,8 @@ export function showEnd() {
     <p class="lead">${esc(ep?.closing ?? '')}</p>
     <ul>${core.map((a) => `<li><b>${esc(a.name)}</b> <span class="muted">${s.agents[a.id].rel}/100</span><br>${esc(ep?.characters[a.id] ?? '')}</li>`).join('')}</ul>
     <div class="stats">
-      <div><span class="muted">CH 101 quiz</span><b>${s.quizScore ?? 'skipped'}</b></div>
+      ${CLASSES.filter((c) => c.test).map((c) => `<div><span class="muted">${esc(c.code)} ${esc(c.test!.label)}</span><b>${s.exams?.[c.id] ?? 'skipped'}</b></div>`).join('')}
+      <div><span class="muted">Classes attended</span><b>${Object.values(s.classAttended).filter(Boolean).length}/${CLASSES.reduce((a, c) => a + c.days.length, 0)}</b></div>
       <div><span class="muted">Money left</span><b>${fmtMoney(s.money)}</b></div>
       <div><span class="muted">Bucket list</span><b>${BUCKET.filter((b) => s.bucket[b.id]).length}/${BUCKET.length}</b></div>
       <div><span class="muted">Model calls</span><b>${u.calls}</b></div>

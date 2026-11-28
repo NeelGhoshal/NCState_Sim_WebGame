@@ -14,6 +14,16 @@ function seedOf(s: GameState, extra: string) {
   return h;
 }
 
+/** Scripted answers to a request, by kind: [yes lines, no lines]. */
+const REQUEST_LINES: Record<string, [string[], string[]]> = {
+  extension: [["Fine. A little longer. Don't make me regret it.", 'Okay, take the extra time. Just do not forget.'],
+    ['No, I really need it by then. Sorry.', 'I can not push it. It has to be on time.']],
+  excuse: [['Okay, rain check. Thanks for telling me ahead of time.', 'Fine, next time then. I appreciate the heads-up.'],
+    ['Okay but I am really counting on you for this one.', 'No rain checks. You said you would come.']],
+  notes: [['Fine. Copy them fast and do not lose my page order.', 'Here. You owe me.'],
+    ['No. Going to class is how you get the notes.', 'I am not your note service.']],
+};
+
 export function fallbackTurn(s: GameState, agentId: string, allowed: Allowed, exchange: number, playerText: string): AgentTurn {
   const def = AGENT_BY_ID[agentId];
   const seed = seedOf(s, agentId + playerText);
@@ -22,6 +32,15 @@ export function fallbackTurn(s: GameState, agentId: string, allowed: Allowed, ex
     relationship_delta: 1, replies: def.replies.slice(), memory: '',
   };
   const lower = playerText.toLowerCase();
+  // Answering something the player asked for: say yes whenever the engine allows it.
+  const req = allowed.argsFor.refuse_request?.[0];
+  if (req) {
+    const yes = allowed.actions.includes('agree_request');
+    const kind = s.requests[req]?.kind ?? 'extension';
+    turn.say = pick(REQUEST_LINES[kind][yes ? 0 : 1], seed);
+    turn.action = yes ? 'agree_request' : 'refuse_request'; turn.action_arg = req; turn.relationship_delta = 0;
+    return turn;
+  }
   if (/\b(bye|later|gotta go|see you)\b/.test(lower)) {
     turn.say = pick(def.leave, seed); turn.action = 'end_conversation'; turn.relationship_delta = 0;
     return turn;

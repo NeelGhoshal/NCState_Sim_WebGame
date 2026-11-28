@@ -6,9 +6,10 @@ import { BUS_STOPS, BUS_ORDER } from '../maps/campus';
 import type { Interactable } from '../engine/types';
 import {
   type Ev, type Result, buy, itemPrice, venueOpen, fmtTime, fmtMoney, study, rest, wait, classStatus, attendClass,
-  paintTunnel, whisperEars, busRunning, BUS, hoursOfSleep, sleep, applyReflection, agentHere,
+  paintTunnel, whisperEars, busRunning, BUS, hoursOfSleep, sleep, applyReflection, agentHere, testToday, swipedIn,
+  MEALS, mealPeriod,
 } from '../engine/engine';
-import { PLAYER_CLASS } from '../engine/state';
+import { CLASS_BY_ID, DAY_NAMES } from '../data/classes';
 import { reflect, directorRecap, directorEpilogue } from '../agents/runtime';
 import { menu, toast, closeMenu } from './dom';
 import { openDialogue, closeDialogue } from './dialogue';
@@ -45,7 +46,7 @@ export function interact(t: Target) {
   if (t.type === 'crowd') return toast(`"${t.line}"`);
   const it = t.it;
   switch (it.kind) {
-    case 'venue': return venueMenu(it.ref!);
+    case 'venue': return venueMenu(it.ref!, it.label);
     case 'booth': return menu('Booth', `${fmtTime(s.minute)}. A good place to sit.`, [
       { label: 'Study here', detail: '60 min · knowledge', onClick: () => after(study(s, 'booth')) },
       { label: 'Rest', detail: '30 min · energy, stress', onClick: () => after(rest(s)) },
@@ -55,9 +56,14 @@ export function interact(t: Target) {
       { label: 'Study in the library', detail: '60 min · knowledge ×1.3', onClick: () => after(study(s, 'library')) },
     ]);
     case 'class': {
-      const st = classStatus(s);
-      return menu(it.label, `${PLAYER_CLASS.name}, ${fmtTime(PLAYER_CLASS.from)} to ${fmtTime(PLAYER_CLASS.to)}. ${st.msg}`, [
-        { label: s.day === PLAYER_CLASS.quizDay ? 'Go to class and take the quiz' : 'Go to class', detail: 'until the end of lecture', disabled: st.canAttend ? false : st.msg, onClick: () => after(attendClass(s)) },
+      const c = CLASS_BY_ID[it.ref!];
+      const st = classStatus(s, c.id);
+      const t = testToday(s, c);
+      const when = `${c.block}, ${fmtTime(c.from)} to ${fmtTime(c.to)} (${c.to - c.from} min)`;
+      const test = c.test ? ` ${c.test.label[0].toUpperCase()}${c.test.label.slice(1)} on ${DAY_NAMES[c.test.day]}, day ${c.test.day}.` : '';
+      const score = s.exams[c.id] !== undefined ? ` Your ${c.test?.label ?? 'score'}: ${s.exams[c.id]}/100.` : '';
+      return menu(`${c.code}: ${c.title}`, `${c.building} · ${when}.${test}${score} ${st.msg}`, [
+        { label: t ? `Go to class and take the ${t.label}` : 'Go to class', detail: 'until the end of lecture', disabled: st.canAttend ? false : st.msg, onClick: () => after(attendClass(s, c.id)) },
       ]);
     }
     case 'bus': return busMenu(it.ref!);
@@ -76,14 +82,27 @@ export function interact(t: Target) {
   }
 }
 
-function venueMenu(id: string) {
+/**
+ * A venue's counter. `ref` is a venue id, or "venue/part" inside a dining hall: "fountain/door" is
+ * the front desk where you swipe in, "fountain/grill" one station.
+ */
+function venueMenu(ref: string, label = '') {
   const s = ctx.state!;
+  const [id, part] = ref.split('/');
   const v = VENUES[id];
   const open = venueOpen(v, s.minute);
-  menu(v.name, `${open ? 'Open' : 'Closed'} · ${fmtTime(v.open)} to ${fmtTime(v.close)} · You have ${fmtMoney(s.money)}, ${s.swipes} swipes`,
-    v.items.map((item) => {
-      const price = item.swipe ? '1 swipe' : fmtMoney(itemPrice(s, item));
-      const short = item.swipe ? (s.swipes < 1 ? 'No swipes left' : '') : (s.money < itemPrice(s, item) ? 'Not enough money' : '');
+  const items = part === 'door' ? v.items.filter((i) => i.entry) : part ? v.items.filter((i) => i.station === part) : v.items;
+  const inside = items.some((i) => i.station);
+  const meal = MEALS[mealPeriod(s.minute)];
+  const status = inside
+    ? (swipedIn(s, id) ? `You swiped in for ${meal}: eat as much as you like.` : 'Swipe in at the front desk first.')
+    : `You have ${fmtMoney(s.money)}, ${s.swipes} swipes`;
+  menu(part && part !== 'door' ? `${v.name}: ${label}` : v.name, `${open ? 'Open' : 'Closed'} · ${fmtTime(v.open)} to ${fmtTime(v.close)} · ${status}`,
+    items.map((item) => {
+      const price = item.station ? 'included' : item.swipe ? '1 swipe' : fmtMoney(itemPrice(s, item));
+      const short = item.station ? (swipedIn(s, id) ? '' : 'Swipe in first')
+        : item.entry && swipedIn(s, id) ? `Already in for ${meal}`
+        : item.swipe ? (s.swipes < 1 ? 'No swipes left' : '') : (s.money < itemPrice(s, item) ? 'Not enough money' : '');
       return {
         label: item.name, detail: `${price} · ${item.minutes} min`,
         disabled: !open ? 'Closed' : short || false,
@@ -112,7 +131,7 @@ function sleepMenu() {
   const s = ctx.state!;
   const hours = hoursOfSleep(s);
   const early = s.minute < 20 * 60;
-  menu('Your room in Tucker Hall', `${fmtTime(s.minute)}. Sleeping now gives ${hours} hours until 7:30 AM.${hours < 6 ? ' Under 6 hours carries a penalty.' : ''}`, [
+  menu('Your bed, Tucker Hall', `${fmtTime(s.minute)}. Sleeping now gives ${hours} hours until 7:30 AM.${hours < 6 ? ' Under 6 hours carries a penalty.' : ''}`, [
     { label: early ? 'Go to bed early' : 'Go to sleep', detail: `ends day ${s.day}`, onClick: () => void startNight(false) },
     { label: 'Nap', detail: '30 min · energy', onClick: () => after(rest(s)) },
   ]);

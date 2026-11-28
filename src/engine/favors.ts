@@ -15,6 +15,9 @@ export const FAVOR_IGNORED_REL = -1;
 const first = (id: string) => AGENT_BY_ID[id].name.split(' ')[0];
 export const draftKey = (ref: TextRef) => `${ref.kind}:${ref.id}`;
 
+/** When the favor is due: its own deadline, or a later one the character agreed to (src/engine/persuade.ts). */
+export const favorDeadline = (s: GameState, f: FavorDef): number => s.favors[f.id]?.until ?? f.to;
+
 /** Sends a text: the validated model draft if there is one, otherwise the scripted body. */
 export function sendText(s: GameState, from: string, ref: TextRef, scripted: string, evs: Ev[]) {
   const body = s.drafts[draftKey(ref)] || scripted;
@@ -60,13 +63,14 @@ export function favorBlocker(s: GameState, id: string): string | null {
   const f = FAVOR_BY_ID[id];
   const st = s.favors[id]?.status;
   if (!f || (st !== 'pending' && st !== 'accepted')) return 'That request is no longer open.';
-  if (s.day !== f.day || s.minute >= f.to) return 'Too late for that now.';
+  const due = favorDeadline(s, f);
+  if (s.day !== f.day || s.minute >= due) return 'Too late for that now.';
   const owner = FAVOR_OWNER[id];
   const where = agentWhere(AGENT_BY_ID[owner], s.day, s.minute);
   if (!where || where.entry.mapId !== s.mapId) return `${first(owner)} isn't here.`;
   if (f.need.kind === 'item') {
     if (!(s.flags[f.need.flag] > 0)) return `You need ${f.need.item}.`;
-  } else if (where.endsAt - s.minute < f.need.minutes || s.minute + f.need.minutes > f.to) {
+  } else if (where.endsAt - s.minute < f.need.minutes || s.minute + f.need.minutes > due) {
     return `${first(owner)} has to leave before you could finish. It takes ${f.need.minutes} minutes.`;
   }
   return null;
@@ -110,7 +114,7 @@ export function favorTick(s: GameState, evs: Ev[]) {
       s.favors[f.id].status = 'pending';
       sendText(s, FAVOR_OWNER[f.id], { kind: 'favor', id: f.id }, f.textBody, evs);
     }
-    if (s.minute === f.to) closeFavor(s, f, evs);
+    if (s.minute === favorDeadline(s, f)) closeFavor(s, f, evs);
   }
 }
 

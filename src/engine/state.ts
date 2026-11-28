@@ -1,5 +1,8 @@
 import { AGENTS, ALL_FAVORS, ALL_INVITES } from '../data/agents';
 import { START } from '../maps/index';
+import type { RequestState } from './persuade';
+import { type VoteState, newVotes } from './votes';
+import { type SessionRecord, newSession } from './session';
 
 export const DAY_START = 6 * 60;   // 6:00 AM
 export const DAY_END = 26 * 60;    // 2:00 AM
@@ -19,11 +22,6 @@ export const BUDGETS: Record<Budget, { money: number; swipes: number; label: str
   comfortable: { money: 280, swipes: 10, label: 'Comfortable: $280 and 10 meal swipes' },
 };
 
-export const PLAYER_CLASS = {
-  id: 'ch101', name: 'CH 101: Chemistry', building: 'Dabney Hall',
-  from: 10 * 60 + 15, to: 11 * 60 + 5, days: [1, 2, 3], quizDay: 3,
-};
-
 export const BUCKET = [
   { id: 'howlingcow', text: 'Eat a scoop of Howling Cow ice cream' },
   { id: 'tunnel', text: 'Paint the Free Expression Tunnel' },
@@ -32,7 +30,13 @@ export const BUCKET = [
   { id: 'dining', text: 'Eat at every campus dining hall' },
 ];
 
-export interface PlayerSetup { name: string; pronouns: string; traits: Traits; budget: Budget }
+export interface PlayerSetup {
+  name: string; pronouns: string; traits: Traits; budget: Budget;
+  /** From the full creator; optional so older saves and tests still load. Shown only, no rules yet. */
+  college?: string; major?: string; housing?: string;
+  /** Sprite colors. */
+  look?: { skin: string; hair: string; shirt: string; pants: string };
+}
 export interface Memory { day: number; minute: number; text: string; importance: number }
 /** A fact a character heard from someone else. `origin` is 'player' when the player started it on its way. */
 export interface Heard { from: string; origin: string; day: number; minute: number }
@@ -48,7 +52,8 @@ export interface Rumor { fact: string; from: string; to: string; day: number; mi
 export type InviteStatus = 'unoffered' | 'pending' | 'accepted' | 'declined' | 'attended' | 'missed';
 export interface InviteState { status: InviteStatus; presentMin: number }
 export type FavorStatus = 'unoffered' | 'pending' | 'accepted' | 'declined' | 'done' | 'failed' | 'expired';
-export interface FavorState { status: FavorStatus }
+/** `until`: a later deadline the character agreed to when asked for more time (src/engine/persuade.ts). */
+export interface FavorState { status: FavorStatus; until?: number }
 /** What a text is about, so the phone can show the engine's own details and buttons beside the words. */
 export interface TextRef { kind: 'invite' | 'favor'; id: string }
 export interface TextMsg { from: string; day: number; minute: number; body: string; read: boolean; ref?: TextRef }
@@ -65,8 +70,12 @@ export interface GameState {
   /** Where your car is parked on campus (tile coordinates of its centre). */
   car: { x: number; y: number; angle: number };
   energy: number; hunger: number; stress: number; money: number; swipes: number; knowledge: number;
+  /** CH 101's quiz score (kept by name: the director prompts read it). Every test is also in `exams`. */
   quizScore: number | null;
-  classAttended: Record<number, boolean>;
+  /** Classes attended, keyed "<classId>:<day>" (src/data/classes.ts). */
+  classAttended: Record<string, boolean>;
+  /** Scores on quizzes and exams, keyed by class id. */
+  exams: Record<string, number>;
   agents: Record<string, AgentState>;
   invites: Record<string, InviteState>;
   favors: Record<string, FavorState>;
@@ -86,6 +95,12 @@ export interface GameState {
   bucket: Record<string, boolean>;
   flags: Record<string, number>;
   recaps: { day: number; text: string; source: 'llm' | 'fallback' }[];
+  /** Things the player asked characters for (src/engine/persuade.ts), keyed by request id. */
+  requests: Record<string, RequestState>;
+  /** Offscreen group decisions (src/engine/votes.ts), keyed by vote id. */
+  votes: Record<string, VoteState>;
+  /** What the agents did this episode, for export and replay tests (src/engine/session.ts). */
+  session: SessionRecord;
   usage: Usage;
   ended: boolean;
   epilogue?: { closing: string; characters: Record<string, string>; source: 'llm' | 'fallback' };
@@ -103,7 +118,7 @@ export function newGame(setup: PlayerSetup): GameState {
     energy: 85, hunger: 30, stress: 20, money: b.money, swipes: b.swipes,
     knowledge: 10 + setup.traits.academics,
     quizScore: null,
-    classAttended: {},
+    classAttended: {}, exams: {},
     agents: Object.fromEntries(AGENTS.map((a) => [a.id, {
       rel: a.startRel, note: a.startNote, battery: a.battery, memories: [], goal: a.dayGoals[0],
       shared: [], giftDay: 0, talkedToday: 0, met: false, heard: {},
@@ -113,6 +128,7 @@ export function newGame(setup: PlayerSetup): GameState {
     drafts: {},
     texts: [], feed: [], log: [], txns: [], notes: [], knownFacts: [], rumors: [],
     bucket: {}, flags: {}, recaps: [],
+    requests: {}, votes: newVotes(), session: newSession(setup),
     usage: { calls: 0, fallbacks: 0, small: tier(), large: tier() },
     ended: false,
   };
@@ -131,6 +147,15 @@ export function migrate(s: GameState): GameState {
   s.favors ??= {};
   for (const f of ALL_FAVORS) s.favors[f.id] ??= { status: 'unoffered' };
   s.drafts ??= {};
+  s.exams ??= {};
+  if (s.quizScore !== null && s.exams.ch101 === undefined) s.exams.ch101 = s.quizScore;
+  // Before the class schedule, attendance was keyed by day alone and meant CH 101
+  for (const k of Object.keys(s.classAttended ?? {})) {
+    if (/^\d+$/.test(k)) { s.classAttended[`ch101:${k}`] = s.classAttended[k]; delete s.classAttended[k]; }
+  }
+  s.requests ??= {};
+  s.votes = { ...newVotes(), ...(s.votes ?? {}) };
+  s.session ??= newSession(s.setup);
   for (const a of Object.values(s.agents)) a.heard ??= {};
   for (const def of AGENTS) {
     s.agents[def.id] ??= {

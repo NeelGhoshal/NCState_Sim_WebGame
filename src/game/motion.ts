@@ -57,7 +57,13 @@ export function moveBody(map: GameMap, b: Body, dx: number, dy: number, r = BODY
 // ---------------------------------------------------------------- the car
 
 export interface CarBody { x: number; y: number; angle: number; v: number; steer: number }
-export const CAR = { len: 1.7, width: 0.9, maxV: 10, maxReverse: 3.5, accel: 6, brake: 14, coast: 2.5, wheelbase: 1.15, maxSteer: 0.6 };
+/**
+ * Vehicle sizes in tiles (5 m each). A real car (about 4.5 x 1.8 m) would be under a tile long and
+ * look like a toy next to the one-tile people, so cars are drawn a little larger than life, but small
+ * enough to sit in one lane of a two-lane street (a lane is about 1.1 tiles wide).
+ */
+export const VEHICLE = { car: { len: 1.15, width: 0.58 }, bus: { len: 2.2, width: 0.74 } };
+export const CAR = { ...VEHICLE.car, maxV: 8.5, maxReverse: 3, accel: 5, brake: 13, coast: 2.5, wheelbase: 0.78, maxSteer: 0.6 };
 
 /** Four corners and the nose of a car at (x, y, angle). */
 export function carPoints(x: number, y: number, angle: number, len = CAR.len, width = CAR.width) {

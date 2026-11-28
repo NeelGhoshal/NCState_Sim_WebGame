@@ -57,7 +57,12 @@ describe('maps', () => {
       });
 
       it('every venue referenced exists', () => {
-        for (const it of m.interactables.filter((i) => i.kind === 'venue')) expect(VENUES[it.ref!], it.ref).toBeDefined();
+        for (const it of m.interactables.filter((i) => i.kind === 'venue')) {
+          // "venue/part": a dining hall's front desk ("door") or one of its stations
+          const [id, part] = it.ref!.split('/');
+          expect(VENUES[id], it.ref).toBeDefined();
+          if (part) expect(VENUES[id].items.some((i) => (part === 'door' ? i.entry : i.station === part)), it.ref).toBe(true);
+        }
       });
 
       it('spots are walkable and close enough to talk to', () => {
@@ -76,6 +81,23 @@ describe('maps', () => {
       expect(MAPS[e.mapId].spots[e.spot!], `${a.id} spot ${e.spot}`).toBeDefined();
     }
     for (const i of ALL_INVITES) expect(MAPS[i.mapId].spots[i.spot], `${i.id} spot`).toBeDefined();
+  });
+
+  it('you sleep in your room in Tucker Hall, and Maya is at home there', () => {
+    expect(MAPS.campus.interactables.some((i) => i.kind === 'sleep')).toBe(false);
+    const bed = MAPS.tucker.interactables.find((i) => i.kind === 'sleep')!;
+    expect(bed).toBeDefined();
+    expect(nearReachable(MAPS.tucker, bed.x, bed.y, bed.w, bed.h)).toBe(true);
+    expect(MAPS.campus.portals.some((p) => p.toMap === 'tucker')).toBe(true);
+    const maya = AGENTS.find((a) => a.id === 'maya')!;
+    expect(maya.schedule.filter((e) => e.mapId === 'tucker').length).toBeGreaterThan(0);
+  });
+
+  it('Fountain is walkable: a door from campus, a front desk and stations', () => {
+    expect(MAPS.campus.portals.some((p) => p.toMap === 'fountain')).toBe(true);
+    const refs = MAPS.fountain.interactables.filter((i) => i.kind === 'venue').map((i) => i.ref);
+    expect(refs).toContain('fountain/door');
+    expect(refs.length).toBeGreaterThan(3);
   });
 
   it('bus stops are walkable', () => {

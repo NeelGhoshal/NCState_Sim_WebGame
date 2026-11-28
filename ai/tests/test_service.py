@@ -176,3 +176,58 @@ def test_turn_offers_favors_in_prompt():
     assert '"maya_notebook"' in system and "10:00 PM" in system and "ask_favor" in system
     t, _ = validate_turn('{"say":"Could you grab me a notebook?","action":"ask_favor","action_arg":"maya_notebook"}', req.allowed)
     assert t.action == "ask_favor" and t.action_arg == "maya_notebook"
+
+
+# ------------------------------------------------------------------ persuasion and votes
+
+def test_request_in_prompt_and_answer_validated():
+    from app.models import TurnRequest
+    from app import prompts
+    rid = "extension:maya_notebook"
+    base = {**TURN_REQ, "allowed": {"actions": ["agree_request", "refuse_request"],
+                                    "argsFor": {"agree_request": [rid], "refuse_request": [rid]}},
+            "request": {"id": rid, "kind": "extension", "label": "More time: Bring Maya a notebook",
+                        "ask": "Until 11:00 PM instead of 10:00 PM.", "canAgree": True}}
+    system = prompts.turn_messages(TurnRequest(**base))[0]["content"]
+    assert "agree_request" in system and rid in system and "11:00 PM" in system
+    # When the engine rules out a yes, the prompt says so and a yes is downgraded by validation.
+    no = {**base, "allowed": {"actions": ["refuse_request"], "argsFor": {"refuse_request": [rid]}},
+          "request": {**base["request"], "canAgree": False}}
+    system = prompts.turn_messages(TurnRequest(**no))[0]["content"]
+    assert "not willing" in system
+    t, w = validate_turn(f'{{"say":"Sure!","action":"agree_request","action_arg":"{rid}"}}', TurnRequest(**no).allowed)
+    assert t.action == "none" and w
+    r = client_with(json.dumps({"say": "No, sorry.", "action": "refuse_request", "action_arg": "x"})).post("/api/agent/turn", json=no).json()
+    assert r["ok"] and r["turn"]["action"] == "refuse_request" and r["turn"]["action_arg"] == rid
+
+
+VOTE_REQ = {
+    "university": "Test U", "question": "What should the club build?",
+    "options": [{"id": "plant", "label": "the plant that tweets"}, {"id": "arm", "label": "a robot arm"}],
+    "result": "arm",
+    "voters": [
+        {"id": "jordan", "name": "Jordan Ellis", "persona": "p", "speech": "fast", "choice": "arm", "choiceLabel": "a robot arm"},
+        {"id": "priya", "name": "Priya Nair", "persona": "p", "choice": "arm", "choiceLabel": "a robot arm", "lobbied": ""},
+        {"id": "lena", "name": "Lena Fischer", "persona": "p", "choice": "plant", "choiceLabel": "the plant that tweets"},
+    ],
+}
+
+
+def test_vote_reasons_keep_only_consistent_lines():
+    reply = json.dumps({"reasons": {
+        "jordan": "Real engineering, real learning.",
+        "priya": "Honestly the plant that tweets was cuter.",   # names an option she did not vote for
+        "lena": "It is already half built, at 9pm we would be done.",  # mentions a time
+        "ghost": "I was never here.",
+    }})
+    r = client_with(reply).post("/api/agent/vote_reasons", json=VOTE_REQ).json()
+    assert r["ok"] and r["reasons"] == {"jordan": "Real engineering, real learning."}
+    assert len(r["warnings"]) == 2 and r["usage"]["tier"] == "small"
+
+
+def test_vote_reasons_fall_back():
+    assert client_with('{"reasons": {}}').post("/api/agent/vote_reasons", json=VOTE_REQ).json()["ok"] is False
+    assert client_with(None).post("/api/agent/vote_reasons", json=VOTE_REQ).json()["ok"] is False
+    assert client_with('{"reasons": {"jordan": "kys"}}').post("/api/agent/vote_reasons", json=VOTE_REQ).json()["ok"] is False
+    too_many = {**VOTE_REQ, "voters": VOTE_REQ["voters"] * 4}
+    assert client_with("{}").post("/api/agent/vote_reasons", json=too_many).status_code == 422

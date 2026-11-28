@@ -2,15 +2,18 @@
 // Pure TypeScript: no DOM, no Phaser, no network. Mutates the GameState it is given.
 import { AGENTS, AGENT_BY_ID, ALL_INVITES, FACTS, INVITE_OWNER, type InviteDef } from '../data/agents';
 import { VENUES, DINING_HALLS, type MenuItem, type Venue } from '../data/venues';
-import { MAPS } from '../maps/index';
+import { MAPS, HOME } from '../maps/index';
 import { N } from '../data/names';
 import { BUS_STOPS } from '../maps/campus';
 import { agentWhere } from './schedule';
-import { type GameState, DAY_END, DAYS, WAKE, PLAYER_CLASS, BUCKET } from './state';
+import { type GameState, DAY_END, DAYS, WAKE, BUCKET } from './state';
+import { CLASSES, CLASS_BY_ID, type ClassDef } from '../data/classes';
 import type { Pt } from './types';
 import { type Ev, type Result, addMemory, changeRel, clamp, logEvent } from './util';
 import { factsKnownBy, gossipTick, learnFact } from './rumors';
 import { FAVOR_BY_ID, askFavor, closeDayFavors, completeFavor, favorBlocker, favorTick, offerableFavors, sendText } from './favors';
+import { openRequest, requestActions, settleRequest } from './persuade';
+import { voteTick } from './votes';
 
 export { type Ev, type Result, addMemory, changeRel, clamp, logEvent } from './util';
 
@@ -103,6 +106,7 @@ function tick(s: GameState, evs: Ev[]) {
   }
   favorTick(s, evs);
   gossipTick(s, evs);
+  voteTick(s, evs);
 }
 
 /** Moves the clock forward minute by minute, updating meters and the world. */
@@ -146,12 +150,23 @@ export function itemPrice(s: GameState, item: MenuItem): number {
   return Math.round(item.price * (1 - discount) * 100) / 100;
 }
 
+/** Dining-hall meal periods. A swipe at the door lasts until the period ends. */
+export const MEALS = ['breakfast', 'lunch', 'dinner'] as const;
+export const mealPeriod = (minute: number) => (minute < 10 * 60 + 30 ? 0 : minute < 16 * 60 + 30 ? 1 : 2);
+const mealKey = (s: GameState) => s.day * 10 + mealPeriod(s.minute) + 1;
+/** Whether you have swiped in at this dining hall for the current meal. */
+export const swipedIn = (s: GameState, venueId: string) => s.flags[`in_${venueId}`] === mealKey(s);
+
 export function buy(s: GameState, venueId: string, itemId: string): Result {
   const v = VENUES[venueId];
   const item = v?.items.find((i) => i.id === itemId);
   if (!v || !item) return fail('That is not on the menu.');
   if (!venueOpen(v, s.minute)) return fail(`${v.name} is closed. Hours: ${fmtTime(v.open)} to ${fmtTime(v.close)}.`);
-  if (item.swipe) {
+  if (item.entry && swipedIn(s, venueId)) return fail(`You already swiped in for ${MEALS[mealPeriod(s.minute)]}. Go eat.`);
+  if (item.station) {
+    // Inside a dining hall: the swipe at the door covers every station until the meal period ends
+    if (!swipedIn(s, venueId)) return fail(`Swipe in at the front desk of ${v.name} first.`);
+  } else if (item.swipe) {
     if (s.swipes < 1) return fail('You are out of meal swipes.');
     s.swipes--;
   } else {
@@ -165,6 +180,7 @@ export function buy(s: GameState, venueId: string, itemId: string): Result {
   s.energy = clamp(s.energy + item.energy, 0, 100);
   s.stress = clamp(s.stress + item.stress, 0, 100);
   if (item.flag) s.flags[item.flag] = (s.flags[item.flag] ?? 0) + 1;
+  if (item.entry) s.flags[`in_${venueId}`] = mealKey(s);
   if (item.bucket) completeBucket(s, item.bucket, events);
   if (DINING_HALLS.includes(venueId)) {
     s.flags[`dining_${venueId}`] = 1;
@@ -204,32 +220,58 @@ export function wait(s: GameState, minutes: number): Result {
   return { ok: true, msg: `${minutes} minutes pass.`, events: advance(s, minutes) };
 }
 
-export function classStatus(s: GameState): { canAttend: boolean; msg: string } {
-  const c = PLAYER_CLASS;
-  if (!c.days.includes(s.day)) return { canAttend: false, msg: 'No class today.' };
-  if (s.classAttended[s.day]) return { canAttend: false, msg: 'You already went to class today.' };
-  if (s.minute < c.from - 15) return { canAttend: false, msg: `${c.name} starts at ${fmtTime(c.from)}.` };
-  if (s.minute > c.from + 20) return { canAttend: false, msg: 'Too late. The lecture is half over.' };
-  return { canAttend: true, msg: s.day === c.quizDay ? 'Quiz today.' : 'Class is about to start.' };
+const classLabel = (c: ClassDef) => `${c.code} ${c.title}`;
+
+/** The classes that meet today, in time order. */
+export function classesToday(s: GameState): ClassDef[] {
+  return CLASSES.filter((c) => c.days.includes(s.day)).sort((a, b) => a.from - b.from);
 }
 
-export function attendClass(s: GameState): Result {
-  const st = classStatus(s);
-  if (!st.canAttend) return fail(st.msg);
-  const c = PLAYER_CLASS;
+/** Today's test in a class, if there is one. */
+export const testToday = (s: GameState, c: ClassDef) => (c.test && c.test.day === s.day ? c.test : null);
+
+/**
+ * Whether you can walk into a class now. The door is open from 15 minutes before it starts to 20
+ * minutes after; after 5 minutes you count as late. With no id, the class whose window is open now
+ * (or the next one today) is used.
+ */
+export function classStatus(s: GameState, id?: string): { canAttend: boolean; msg: string; cls: ClassDef | null } {
+  const today = classesToday(s);
+  const c = id ? CLASS_BY_ID[id] : today.find((k) => s.minute >= k.from - 15 && s.minute <= k.from + 20) ?? today.find((k) => k.from > s.minute) ?? today[0];
+  if (!c) return { canAttend: false, msg: 'No class today.', cls: null };
+  if (!c.days.includes(s.day)) return { canAttend: false, msg: `${c.code} does not meet today. It meets ${c.block === 'MWF' ? 'Monday, Wednesday and Friday' : 'Tuesday and Thursday'}.`, cls: c };
+  if (s.classAttended[`${c.id}:${s.day}`]) return { canAttend: false, msg: `You already went to ${c.code} today.`, cls: c };
+  if (s.minute < c.from - 15) return { canAttend: false, msg: `${c.code} starts at ${fmtTime(c.from)}.`, cls: c };
+  if (s.minute > c.from + 20) return { canAttend: false, msg: 'Too late. The lecture is half over.', cls: c };
+  const t = testToday(s, c);
+  return { canAttend: true, msg: t ? `${t.label[0].toUpperCase()}${t.label.slice(1)} today.` : 'Class is about to start.', cls: c };
+}
+
+export function attendClass(s: GameState, id?: string): Result {
+  const st = classStatus(s, id);
+  if (!st.canAttend || !st.cls) return fail(st.msg);
+  const c = st.cls;
   const late = s.minute > c.from + 5;
   const events = advance(s, c.to - s.minute);
-  s.classAttended[s.day] = true;
-  const gain = Math.round((6 + s.setup.traits.academics * 0.4) * (late ? 0.5 : 1) * 10) / 10;
+  s.classAttended[`${c.id}:${s.day}`] = true;
+  // A 75-minute meeting teaches a little more than a 50-minute one
+  const gain = Math.round((6 + s.setup.traits.academics * 0.4) * (late ? 0.5 : 1) * ((c.to - c.from) / 50) ** 0.5 * 10) / 10;
   s.knowledge = clamp(s.knowledge + gain, 0, 100);
-  s.energy = clamp(s.energy - 6, 0, 100);
-  let msg = `${c.name}${late ? ' (late)' : ''}. Knowledge +${gain}.`;
-  if (s.day === c.quizDay) {
-    s.quizScore = clamp(Math.round(35 + s.knowledge * 0.55 + s.setup.traits.academics * 1.5 + (s.energy > 40 ? 5 : -5)), 0, 100);
-    msg += ` Quiz score: ${s.quizScore}/100.`;
-    logEvent(s, `Took the CH 101 quiz: ${s.quizScore}/100`);
+  s.energy = clamp(s.energy - 6 * ((c.to - c.from) / 50), 0, 100);
+  let msg = `${c.code}${late ? ' (late)' : ''}. Knowledge +${gain}.`;
+  const t = testToday(s, c);
+  if (t) {
+    // Earlier meetings of the same class you went to help a little; an exam is harder than a quiz
+    const went = c.days.filter((d) => d < s.day && s.classAttended[`${c.id}:${d}`]).length;
+    const base = t.kind === 'exam' ? 28 : 35;
+    const score = clamp(Math.round(base + s.knowledge * 0.55 + s.setup.traits.academics * 1.5 + went * 3 + (s.energy > 40 ? 5 : -5) - (late ? 5 : 0)), 0, 100);
+    s.exams[c.id] = score;
+    if (c.id === 'ch101') s.quizScore = score;
+    s.stress = clamp(s.stress + (t.kind === 'exam' ? 6 : 3), 0, 100);
+    msg += ` ${t.label[0].toUpperCase()}${t.label.slice(1)} score: ${score}/100.`;
+    logEvent(s, `Took the ${c.code} ${t.label}: ${score}/100`);
   } else {
-    logEvent(s, `Went to ${c.name}${late ? ', late' : ''}`);
+    logEvent(s, `Went to ${classLabel(c)}${late ? ', late' : ''}`);
   }
   return { ok: true, msg, events };
 }
@@ -372,6 +414,12 @@ export interface Allowed { actions: string[]; argsFor: Record<string, string[]> 
 export function allowedActions(s: GameState, id: string): Allowed {
   const def = AGENT_BY_ID[id];
   const a = s.agents[id];
+  // The player just asked for something: this turn is the answer, and the engine says if yes is possible.
+  const req = openRequest(s, id);
+  if (req) {
+    const acts = requestActions(s, id)!;
+    return { actions: acts, argsFor: Object.fromEntries(acts.map((x) => [x, [req]])) };
+  }
   const actions = ['none', 'end_conversation'];
   const argsFor: Record<string, string[]> = {};
   const invites = def.invites.filter((inv) => inviteOfferable(s, inv)).map((i) => i.id);
@@ -394,23 +442,33 @@ export interface AgentTurn {
   memory: string;
 }
 
-export interface Applied { notes: string[]; inviteId?: string; favorId?: string; end: boolean }
+/** `action`/`arg`: what the engine actually executed ('none' when it refused the model's choice). */
+export interface Applied { notes: string[]; inviteId?: string; favorId?: string; requestId?: string; end: boolean; action: string; arg: string }
 
 /** Applies a validated agent turn. The engine decides what each action is worth. */
 export function applyAgentTurn(s: GameState, id: string, turn: AgentTurn): Applied {
   const def = AGENT_BY_ID[id];
   const a = s.agents[id];
   const allowed = allowedActions(s, id);
-  const out: Applied = { notes: [], end: turn.action === 'end_conversation' };
+  const out: Applied = { notes: [], end: turn.action === 'end_conversation', action: 'none', arg: '' };
   let d = clamp(Math.round(turn.relationship_delta), -3, 3);
   if (d > 0 && s.setup.traits.charisma >= 7) d += 1;
   changeRel(s, id, d);
   if (turn.memory) addMemory(s, id, turn.memory, 4);
 
   const arg = turn.action_arg;
+  // An open request is always settled by this turn. Anything but an allowed yes counts as a no.
+  const req = openRequest(s, id);
+  if (req) {
+    const agree = turn.action === 'agree_request' && allowed.actions.includes('agree_request');
+    Object.assign(out, { action: agree ? 'agree_request' : 'refuse_request', arg: req, requestId: req, end: false });
+    out.notes.push(settleRequest(s, req, agree));
+    return out;
+  }
   if (!allowed.actions.includes(turn.action) || (allowed.argsFor[turn.action] && !allowed.argsFor[turn.action].includes(arg))) {
     return out;
   }
+  out.action = turn.action; out.arg = allowed.argsFor[turn.action] ? arg : '';
   if (turn.action === 'invite') {
     const inv = def.invites.find((i) => i.id === arg)!;
     s.invites[arg].status = 'pending';
@@ -512,8 +570,9 @@ export function sleep(s: GameState, passedOut = false): { hours: number } {
   s.day++;
   s.minute = WAKE;
   s.walkFrac = 0;
-  s.mapId = 'campus';
-  s.x = MAPS.campus.spawn.x; s.y = MAPS.campus.spawn.y;
+  // You wake up in your room
+  s.mapId = HOME.mapId;
+  s.x = MAPS[HOME.mapId].spawn.x; s.y = MAPS[HOME.mapId].spawn.y;
   if (s.day > DAYS) s.ended = true;
   return { hours };
 }
@@ -524,11 +583,11 @@ export interface Upcoming { minute: number; label: string; where: string; status
 
 export function upcoming(s: GameState): Upcoming[] {
   const out: Upcoming[] = [];
-  const c = PLAYER_CLASS;
-  if (c.days.includes(s.day)) {
+  for (const c of classesToday(s)) {
+    const t = testToday(s, c);
     out.push({
-      minute: c.from, label: s.day === c.quizDay ? `${c.name} (QUIZ)` : c.name, where: c.building,
-      status: s.classAttended[s.day] ? 'attended' : s.minute > c.from + 20 ? 'missed' : undefined,
+      minute: c.from, label: `${classLabel(c)}${t ? ` (${t.label.toUpperCase()})` : ''}`, where: `${c.building}, until ${fmtTime(c.to)}`,
+      status: s.classAttended[`${c.id}:${s.day}`] ? 'attended' : s.minute > c.from + 20 ? 'missed' : undefined,
     });
   }
   for (const inv of ALL_INVITES) {

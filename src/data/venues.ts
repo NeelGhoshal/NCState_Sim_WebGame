@@ -14,6 +14,10 @@ export interface MenuItem {
   stress: number;
   bucket?: string;
   flag?: string;
+  /** Swiping in at a dining hall's door: costs the swipe, and lets you eat at its stations until the meal ends. */
+  entry?: boolean;
+  /** Served at a station inside a dining hall, covered by swiping in at the door. */
+  station?: string;
 }
 
 export interface Venue { id: string; name: string; open: number; close: number; items: MenuItem[] }
@@ -24,6 +28,13 @@ const T = N.talley;
 const swipeMeal = (id: string): MenuItem => ({
   id: `${id}-meal`, name: 'All-you-care-to-eat meal', price: 0, swipe: true, minutes: 30, hunger: -60, energy: 6, stress: -3,
 });
+
+/** Fountain is the walkable dining hall (src/maps/fountain.ts): swipe in at the door, then eat at the stations. */
+export const FOUNTAIN_STATIONS: Record<string, string> = {
+  grill: 'Grill', pizza: 'Pizza and pasta', global: 'Global kitchen', salad: 'Salad bar', dessert: 'Desserts',
+};
+const station = (st: string, id: string, name: string, minutes: number, hunger: number, energy: number, stress: number): MenuItem =>
+  ({ id: `fountain-${id}`, name, price: 0, swipe: true, station: st, minutes, hunger, energy, stress });
 
 const LIST: Venue[] = [
   { id: 'outfitters', name: T.outfitters, open: h(8), close: h(19), items: [
@@ -65,7 +76,15 @@ const LIST: Venue[] = [
     { id: 'coldbrew', name: 'Cold brew', price: 4.5, minutes: 10, hunger: 0, energy: 18, stress: 1 },
     { id: 'frap', name: 'Blended drink', price: 6, minutes: 10, hunger: -8, energy: 10, stress: -5 },
   ] },
-  { id: 'fountain', name: N.bldg.fountain, open: h(7), close: h(21), items: [swipeMeal('fountain')] },
+  { id: 'fountain', name: N.bldg.fountain, open: h(7), close: h(21), items: [
+    { id: 'fountain-swipe', name: 'Swipe in', price: 0, swipe: true, entry: true, minutes: 2, hunger: 0, energy: 0, stress: 0 },
+    station('grill', 'burger', 'Burger and fries from the grill', 20, -40, 3, -2),
+    station('grill', 'eggs', 'Eggs, bacon and hash browns', 20, -40, 5, -1),
+    station('pizza', 'pizza', 'Pizza and a side of pasta', 20, -40, 3, -2),
+    station('global', 'stirfry', 'Stir-fry bowl', 20, -45, 5, -2),
+    station('salad', 'salad', 'Salad bar plate', 15, -25, 6, -1),
+    station('dessert', 'cookie', 'Soft-serve and a cookie', 10, -10, 2, -5),
+  ] },
   { id: 'clark', name: N.bldg.clark, open: h(7), close: h(21), items: [swipeMeal('clark')] },
   { id: 'case', name: N.bldg.caseDining, open: h(7), close: h(20), items: [swipeMeal('case')] },
   { id: 'brickline', name: N.hillsboroughVenues[1], open: h(11), close: h(26), items: [

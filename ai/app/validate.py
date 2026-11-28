@@ -148,3 +148,28 @@ def validate_epilogue(raw: str, ids: list[str]) -> dict[str, Any]:
     src = o.get("characters") if isinstance(o.get("characters"), dict) else {}
     chars = {i: line for i in ids if (line := _str(src.get(i), 300))}
     return {"closing": closing, "characters": chars}
+
+
+def validate_vote_reasons(raw: str, options: list, voters: list) -> tuple[dict[str, str], list[str]]:
+    """One short line per voter. Keeps lines only for voters in the request, with no clock times,
+    never naming an option other than the one that voter chose: the engine fixed the ballots, and a
+    reason cannot change or contradict them. Mirrors validateVoteReasons in src/agents/schema.ts."""
+    o = extract_json(raw)
+    src = o.get("reasons") if isinstance(o.get("reasons"), dict) else o
+    out: dict[str, str] = {}
+    warnings: list[str] = []
+    for v in voters:
+        line = _str(src.get(v.id), 140).strip("\"' ")
+        if not line:
+            continue
+        lower = line.lower()
+        if any(opt.id != v.choice and opt.label.lower() in lower for opt in options):
+            warnings.append(f"{v.id}: names an option they did not vote for")
+            continue
+        if clock_times(line):
+            warnings.append(f"{v.id}: mentions a time")
+            continue
+        out[v.id] = line
+    if not out:
+        raise Invalid("no usable reasons")
+    return out, warnings

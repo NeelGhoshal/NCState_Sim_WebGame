@@ -1,7 +1,7 @@
 """Prompt builders. Each takes a request snapshot and returns chat messages."""
 from __future__ import annotations
 
-from .models import EpilogueRequest, RecapRequest, ReflectRequest, TextsRequest, TurnRequest
+from .models import EpilogueRequest, RecapRequest, ReflectRequest, TextsRequest, TurnRequest, VoteReasonsRequest
 
 
 def fmt_time(minute: int) -> str:
@@ -51,6 +51,7 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
         f'You may give the player {req.gift.label} (action give, arg "{req.gift.id}").' if req.gift else "",
         (f"Favors you could ask of the player (action ask_favor, only if it fits and you would really ask them):\n{favors}\n"
          "Asking is all you do: the game decides whether it happens and what it is worth.") if favors else "",
+        request_block(req),
         "You cannot give money, grades, or anything not listed. Do not invent events that already happened.",
         'Reply ONLY with a JSON object: {"say": string, "action": string, "action_arg": string, '
         '"relationship_delta": integer -3..3, "replies": [3 strings], "memory": string}.',
@@ -61,6 +62,21 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
     user = (f"Conversation so far:\n{transcript}\n\n" if transcript else "") + \
         f'{p.name} says: "{req.playerText}"\n\nRespond as {first} with the JSON object only.'
     return [{"role": "system", "content": "\n\n".join(x for x in parts if x)}, {"role": "user", "content": user}]
+
+
+def request_block(req: TurnRequest) -> str:
+    """The player just asked for something. The game has decided whether a yes is possible."""
+    r = req.request
+    if r is None:
+        return ""
+    if r.canAgree:
+        choice = (f'You may agree (action agree_request, arg "{r.id}") or refuse (action refuse_request, arg "{r.id}"). '
+                  "Decide as your character would, given your history with the player. Say only what the game will do: "
+                  "do not add conditions or promise anything else.")
+    else:
+        choice = (f'You are not willing to do this. Refuse (action refuse_request, arg "{r.id}"), in character: '
+                  "kindly or bluntly as fits how you feel about the player. Do not say yes or maybe.")
+    return f"The player is asking you for something: {r.label}. {r.ask}\n{choice}"
 
 
 def reflect_messages(req: ReflectRequest, upcoming: list[str] | None = None) -> list[dict]:
@@ -127,4 +143,24 @@ def epilogue_messages(req: EpilogueRequest) -> list[dict]:
             "Use only the facts given. Reply only with JSON."},
         {"role": "user", "content": f"Player: {req.player.name} ({req.player.pronouns}). Quiz score: {quiz}.\nLog:\n{log}\n\n"
             f"Characters: {chars}\n\n" + 'Return {"closing": "3-4 sentences in second person", "characters": {' + shape + "}}."},
+    ]
+
+
+def vote_reasons_messages(req: VoteReasonsRequest) -> list[dict]:
+    options = "\n".join(f'- "{o.id}": {o.label}' for o in req.options)
+    voters = "\n".join(
+        f'- "{v.id}": {v.name}. {v.persona} Voted for: {v.choiceLabel}.'
+        + (f" The player argued for {v.lobbied} with them." if v.lobbied else "")
+        + (f" Speech: {v.speech}" if v.speech else "")
+        for v in req.voters)
+    keys = ", ".join(f'"{v.id}": string' for v in req.voters)
+    winner = next((o.label for o in req.options if o.id == req.result), req.result)
+    return [
+        {"role": "system", "content": "You write short lines for characters in a college life game set at "
+            f"{req.university}. Stay in character. Never mention being an AI or a game. Reply only with JSON."},
+        {"role": "user", "content": f"A club vote is over. Question: {req.question}\nOptions:\n{options}\n"
+            f"Result: {winner}.\n\nVoters and how each one voted (these are final):\n{voters}\n\n"
+            "For each voter, write one sentence, in their voice, on why they voted the way they did. Under 20 words. "
+            "Do not name an option they did not vote for, do not mention clock times, do not change any vote.\n"
+            f'Return {{"reasons": {{{keys}}}}}.'},
     ]

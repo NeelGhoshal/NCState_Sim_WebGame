@@ -4,7 +4,8 @@ import { ctx, bus } from '../core';
 import { AGENTS } from '../data/agents';
 import { agentHere } from '../engine/engine';
 import type { GameMap } from '../engine/types';
-import { MAPS } from '../maps/index';
+import { MAPS, HOME } from '../maps/index';
+import { N } from '../data/names';
 import { menu } from './dom';
 
 export interface Objective {
@@ -13,6 +14,8 @@ export interface Objective {
   /** The area to reach (tiles). Arriving means standing next to it. */
   x: number; y: number; w: number; h: number;
 }
+
+const ROOM_LABEL = `Your room (${N.bldg.tucker})`;
 
 const KINDS: Record<string, number> = { class: 0, study: 1, venue: 2, sleep: 3, bus: 6, tunnel: 7, wolfears: 8 };
 
@@ -23,13 +26,18 @@ export function objectivesOn(map: GameMap): Objective[] {
   for (const it of map.interactables) {
     const order = KINDS[it.kind];
     if (order === undefined && map.outdoor) continue;
-    const label = it.kind === 'sleep' ? 'Your room (Tucker Hall)' : it.label;
+    const label = it.kind === 'sleep' ? ROOM_LABEL : it.label;
     out.push({ label, mapId: map.id, x: it.x, y: it.y, w: it.w, h: it.h, order: order ?? 5 });
   }
   if (map.id === 'campus') {
     // Talley: its north door, which leads inside
     const door = map.portals.find((p) => p.toMap.startsWith('talley'));
     if (door) out.push({ label: 'Talley Student Union', mapId: map.id, x: door.x, y: door.y, w: 1, h: 1, order: 4 });
+    const fountain = map.portals.find((p) => p.toMap === 'fountain');
+    if (fountain) out.push({ label: N.bldg.fountain, mapId: map.id, x: fountain.x, y: fountain.y, w: 1, h: 1, order: 2 });
+    // Your bed is inside Tucker Hall; the route walks to the hall's door, then on to the room
+    const bed = MAPS[HOME.mapId].interactables.find((i) => i.kind === 'sleep');
+    if (bed) out.push({ label: ROOM_LABEL, mapId: HOME.mapId, x: bed.x, y: bed.y, w: bed.w, h: bed.h, order: 3 });
     for (const [spot, label] of [['c.brickyard', 'The Brickyard'], ['c.rec', 'Carmichael (rec)']] as const) {
       const p = map.spots[spot];
       if (p) out.push({ label, mapId: map.id, x: p.x, y: p.y, w: 1, h: 1, order: 8 });
@@ -52,7 +60,9 @@ export function openObjectives(current: Objective | null) {
   const list = objectivesOn(here);
   // Inside a building, campus places are still reachable: the route leads out first
   if (s.mapId !== 'campus') {
-    const outside = objectivesOn(MAPS.campus).filter((o) => !o.label.startsWith('Find '));
+    // Skip campus entries that point back into this building (your room, from inside Tucker)
+    const mine = new Set(list.map((o) => o.label));
+    const outside = objectivesOn(MAPS.campus).filter((o) => !o.label.startsWith('Find ') && o.mapId !== s.mapId && !mine.has(o.label));
     // The car stays first even indoors; other campus places follow this building's own
     const car = outside.filter((o) => o.label === 'Your car');
     list.unshift(...car);
@@ -60,7 +70,7 @@ export function openObjectives(current: Objective | null) {
   }
   const opts = list.map((o) => ({
     label: o.label,
-    detail: o.mapId !== s.mapId ? 'on campus' : '',
+    detail: o.mapId === s.mapId ? '' : o.mapId === 'campus' ? 'on campus' : MAPS[o.mapId].name,
     onClick: () => bus.emit('objective', o),
   }));
   if (current) opts.unshift({ label: `Stop going to ${current.label}`, detail: 'clears the route', onClick: () => bus.emit('objective', null) });

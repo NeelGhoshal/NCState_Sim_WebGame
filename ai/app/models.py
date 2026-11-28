@@ -61,6 +61,16 @@ class FavorOption(BaseModel):
     by: int  # deadline, minutes after midnight
 
 
+class RequestOption(BaseModel):
+    """Something the player just asked this character for. The engine has already decided
+    whether a yes is possible (canAgree); the model only words the answer."""
+    id: str = Field(max_length=80)
+    kind: str  # "extension" | "excuse" | "notes"
+    label: str = Field(max_length=160)
+    ask: str = Field(max_length=400)
+    canAgree: bool
+
+
 class GiftOption(BaseModel):
     id: str
     label: str
@@ -82,6 +92,7 @@ class TurnRequest(BaseModel):
     facts: list[FactOption] = []
     gift: GiftOption | None = None
     favors: list[FavorOption] = []
+    request: RequestOption | None = None
     history: list[Line] = []
     playerText: str = Field(max_length=300)
 
@@ -147,3 +158,27 @@ class EpilogueRequest(BaseModel):
     quizScore: int | None
     log: list[str]
     characters: list[EpilogueCharacter]
+
+
+class VoteChoice(BaseModel):
+    id: str = Field(max_length=40)
+    label: str = Field(max_length=160)
+
+
+class Voter(BaseModel):
+    id: str = Field(max_length=40)
+    name: str = Field(max_length=60)
+    persona: str = Field(max_length=600)
+    speech: str = Field(default="", max_length=300)
+    choice: str = Field(max_length=40)        # the ballot the engine decided
+    choiceLabel: str = Field(max_length=160)
+    lobbied: str = Field(default="", max_length=160)  # what the player argued for with them, if anything
+
+
+class VoteReasonsRequest(BaseModel):
+    """A club vote the engine has already settled. The model writes one line per voter on why."""
+    university: str
+    question: str = Field(max_length=200)
+    options: list[VoteChoice] = Field(max_length=6)
+    result: str = Field(max_length=40)
+    voters: list[Voter] = Field(max_length=10)

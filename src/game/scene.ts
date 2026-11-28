@@ -96,6 +96,8 @@ export class WorldScene extends Phaser.Scene {
   private carImg: Phaser.GameObjects.Image | null = null;
   private canDrive: (x: number, y: number) => boolean = () => false;
   private ticketAt = -99;
+  /** When the HUD was last told about a move made at speed (driving, riding); see moved(). */
+  private hudAt = 0;
 
   constructor() { super('world'); }
 
@@ -200,7 +202,7 @@ export class WorldScene extends Phaser.Scene {
     this.player?.img.destroy();
     this.player?.label?.destroy();
     const col = playerColors();
-    this.player = this.makeWalker(this.personTexture(`player:${col.shirt}`, col), s.x, s.y, this.map.outdoor ? 6 : 5);
+    this.player = this.makeWalker(this.personTexture(`player:${col.skin}${col.hair}${col.shirt}${col.pants}`, col), s.x, s.y, this.map.outdoor ? 6 : 5);
     this.player.img.setDepth(500);
     this.placePlayer(s.x, s.y);
     this.canDrive = drivable(this.map);
@@ -713,6 +715,8 @@ export class WorldScene extends Phaser.Scene {
     this.player.img.setVisible(false);
     if (this.route) { this.route.auto = false; this.routeChanged(); }
     this.zoomTarget = Math.min(this.zoomTarget, 0.75);
+    // A tighter follow at driving speed, so the car does not drift ahead of the camera and snap back
+    this.cameras.main.setLerp(0.3, 0.3);
   }
 
   private getOutOfCar() {
@@ -727,6 +731,7 @@ export class WorldScene extends Phaser.Scene {
     this.placePlayer(spot.x, spot.y);
     this.player.img.setVisible(true);
     this.placeParkedCar();
+    this.cameras.main.setLerp(0.15, 0.15);
     this.zoomTarget = Math.max(this.zoomTarget, 1);
     bus.emit('state');
   }
@@ -777,9 +782,20 @@ export class WorldScene extends Phaser.Scene {
       if (s.mapId !== this.map.id || ctx.state !== s || !this.driving) return false;
     }
     const tx = Math.floor(c.x), ty = Math.floor(c.y);
-    if ((tx !== s.x || ty !== s.y) && !isSolid(this.map, tx, ty)) { s.x = tx; s.y = ty; this.player.x = tx; this.player.y = ty; bus.emit('state'); }
+    if ((tx !== s.x || ty !== s.y) && !isSolid(this.map, tx, ty)) { s.x = tx; s.y = ty; this.player.x = tx; this.player.y = ty; this.moved(); }
     if (tr && c.v > 0.5) this.checkRedLight(tr, prev, c);
     return true;
+  }
+
+  /**
+   * A new tile at speed. Rebuilding the HUD on every tile (ten times a second in a car) made
+   * driving stutter, so at speed it is refreshed at most four times a second.
+   */
+  private moved() {
+    const now = performance.now();
+    if (now - this.hudAt < 250) return;
+    this.hudAt = now;
+    bus.emit('state');
   }
 
   /** Crossing a stop line on red gets you a ticket (the engine sets the fine). */
@@ -989,7 +1005,7 @@ export class WorldScene extends Phaser.Scene {
       if (s.mapId !== this.map.id || ctx.state !== s || !this.riding) return;
       p.img.setPosition(b.x * TS, b.y * TS);
       const tx = Math.floor(b.x), ty = Math.floor(b.y);
-      if ((tx !== s.x || ty !== s.y) && !isSolid(this.map, tx, ty)) { s.x = tx; s.y = ty; p.x = tx; p.y = ty; bus.emit('state'); }
+      if ((tx !== s.x || ty !== s.y) && !isSolid(this.map, tx, ty)) { s.x = tx; s.y = ty; p.x = tx; p.y = ty; this.moved(); }
       if (this.route) this.routeDirty = true;
       // Service over: everyone off at the next stop
       if (b.dwell! > 0 && b.at && !busRunning(s.minute)) { toast('Last stop of the night. Everybody off.'); this.alight(b.at); }
@@ -1065,8 +1081,9 @@ function typing() {
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
 }
 
+/** The colors picked in the character creator, or the default student. */
 function playerColors() {
-  return { skin: '#c68e63', hair: '#2b1d14', shirt: '#cc0000', pants: '#22252e' };
+  return ctx.state?.setup.look ?? { skin: '#c68e63', hair: '#2b1d14', shirt: '#cc0000', pants: '#22252e' };
 }
 
 /** Whether segment a-b crosses segment c-d. */

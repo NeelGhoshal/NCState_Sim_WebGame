@@ -4,6 +4,7 @@
 // building outlines in brick, then labels. Collision still uses the tile grid.
 import type { BuildingMeta, BuildingStyle, GameMap, Ground, MapArea, MapLine, Obj } from '../engine/types';
 import type { RoadNet } from '../engine/roads';
+import { VEHICLE } from './motion';
 
 export const TS = 32;
 
@@ -245,6 +246,18 @@ function drawObj(c: CanvasRenderingContext2D, o: Obj, x: number, y: number, map:
       break;
     case 'desk':
       c.fillStyle = '#5c5f66'; c.fillRect(px + 1, py + 6, TS - 2, TS - 12); c.fillStyle = '#9fd3f0'; c.fillRect(px + 10, py + 8, 12, 8); break;
+    case 'bed': {
+      // A twin bed runs north-south over two tiles: pillow end on top, blanket below
+      const head = !same(0, -1), foot = !same(0, 1);
+      const quilt = ['#b8333a', '#2f8f6f', '#3d5a99', '#8a5fb0'][(x * 7 + Math.floor(y / 2)) % 4];
+      c.fillStyle = 'rgba(40,30,20,0.18)'; c.fillRect(px + 4, py + (head ? 4 : 0), TS - 6, TS - (head ? 4 : 0) - (foot ? 2 : 0));
+      c.fillStyle = '#6b4a2e'; c.fillRect(px + 2, py + (head ? 2 : 0), TS - 4, TS - (head ? 2 : 0) - (foot ? 3 : 0));
+      c.fillStyle = '#f4efe6'; c.fillRect(px + 4, py + (head ? 4 : 0), TS - 8, TS - (head ? 4 : 0) - (foot ? 5 : 0));
+      if (head) { c.fillStyle = '#ffffff'; c.beginPath(); c.roundRect(px + 7, py + 6, TS - 14, 9, 3); c.fill(); }
+      c.fillStyle = quilt; c.fillRect(px + 4, py + (head ? 18 : 0), TS - 8, TS - (head ? 18 : 0) - (foot ? 5 : 0));
+      if (head) { c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(px + 4, py + 18, TS - 8, 3); }
+      break;
+    }
     case 'busstop':
       c.fillStyle = '#333'; c.fillRect(px + 14, py + 6, 4, 24);
       c.fillStyle = '#cc0000'; c.fillRect(px + 6, py + 2, 20, 12); c.fillStyle = '#fff'; c.font = 'bold 9px sans-serif'; c.fillText('BUS', px + 8, py + 11); break;
@@ -888,9 +901,9 @@ function vehicleCanvas(w: number, h: number) {
   return { cv, c };
 }
 
-/** A car seen from above, 1.7 x 0.9 tiles. Brake lights glow when `braking`. */
+/** A car seen from above, VEHICLE.car in size. Brake lights glow when `braking`. */
 export function renderCar(color: string, braking: boolean, stripe = false): HTMLCanvasElement {
-  const w = Math.round(1.7 * TS), h = Math.round(0.9 * TS);
+  const w = Math.round(VEHICLE.car.len * TS), h = Math.round(VEHICLE.car.width * TS);
   const { cv, c } = vehicleCanvas(w, h);
   c.fillStyle = 'rgba(0,0,0,0.28)'; c.beginPath(); c.roundRect(2, 3, w - 2, h - 2, 7); c.fill();
   c.fillStyle = color; c.strokeStyle = INK; c.lineWidth = 1.5;
@@ -913,9 +926,9 @@ export function renderCar(color: string, braking: boolean, stripe = false): HTML
   return cv;
 }
 
-/** The Wolfline bus, 2.8 x 1.05 tiles, red with a white band. */
+/** The Wolfline bus, VEHICLE.bus in size, red with a white band. */
 export function renderBus(braking: boolean): HTMLCanvasElement {
-  const w = Math.round(2.8 * TS), h = Math.round(1.05 * TS);
+  const w = Math.round(VEHICLE.bus.len * TS), h = Math.round(VEHICLE.bus.width * TS);
   const { cv, c } = vehicleCanvas(w, h);
   c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.roundRect(3, 4, w - 3, h - 3, 6); c.fill();
   c.fillStyle = '#cc0000'; c.strokeStyle = INK; c.lineWidth = 1.5;

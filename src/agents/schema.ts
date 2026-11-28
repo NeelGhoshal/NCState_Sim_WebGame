@@ -133,3 +133,25 @@ export function validateEpilogue(raw: string, ids: string[]): Checked<{ closing:
     return { ok: false, error: (e as Error).message };
   }
 }
+
+/**
+ * One-line vote reasons. Keeps lines only for voters who have a ballot, trimmed, with no clock
+ * times, and never naming an option other than the one that voter chose (the engine fixed the
+ * ballots; a line cannot change or contradict them). Mirrors validate_vote_reasons in ai/app/validate.py.
+ */
+export function validateVoteReasons(reasons: unknown, options: { id: string; label: string }[], ballots: Record<string, string>): Checked<Record<string, string>> {
+  if (!reasons || typeof reasons !== 'object' || Array.isArray(reasons)) return { ok: false, error: 'not an object' };
+  const src = reasons as Record<string, unknown>;
+  const value: Record<string, string> = {};
+  const warnings: string[] = [];
+  for (const [voter, choice] of Object.entries(ballots)) {
+    if (voter === 'player') continue;
+    const line = str(src[voter], 140).replace(/^["'\s]+|["'\s]+$/g, '');
+    if (!line) continue;
+    const lower = line.toLowerCase();
+    if (options.some((o) => o.id !== choice && lower.includes(o.label.toLowerCase()))) { warnings.push(`${voter}: names an option they did not vote for`); continue; }
+    if (clockTimes(line).size) { warnings.push(`${voter}: mentions a time`); continue; }
+    value[voter] = line;
+  }
+  return Object.keys(value).length ? { ok: true, value, warnings } : { ok: false, error: 'no usable reasons' };
+}
