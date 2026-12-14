@@ -22,6 +22,12 @@ import { MapRenderer } from './mapRenderer';
 import { interact, handleEvents, after, setBusEta, type Target } from '../ui/actions';
 import { menu, toast } from '../ui/dom';
 
+/**
+ * The player's walking pace on screen (tiles/s), and the pace the clock is balanced for: game time is
+ * charged by distance at the clock pace, so slowing the walk on screen does not make trips longer.
+ */
+const WALK = { outdoor: 4, indoor: 3.5, clockOutdoor: 6, clockIndoor: 5 };
+
 /** What E does in the scene: the shared targets, plus getting on and off the bus. */
 type SceneTarget = Target | { type: 'board'; stop: string; bus: Vehicle } | { type: 'alight'; stop: string } | { type: 'car' } | { type: 'park' };
 
@@ -211,7 +217,7 @@ export class WorldScene extends Phaser.Scene {
     this.player?.img.destroy();
     this.player?.label?.destroy();
     const col = playerColors();
-    this.player = this.makeWalker(this.personTexture(`player:${col.skin}${col.hair}${col.shirt}${col.pants}`, col), s.x, s.y, this.map.outdoor ? 6 : 5);
+    this.player = this.makeWalker(this.personTexture(`player:${col.skin}${col.hair}${col.shirt}${col.pants}`, col), s.x, s.y, this.map.outdoor ? WALK.outdoor : WALK.indoor);
     this.player.img.setDepth(500);
     this.placePlayer(s.x, s.y);
     this.canDrive = drivable(this.map);
@@ -483,6 +489,9 @@ export class WorldScene extends Phaser.Scene {
 
   // ------------------------------------------------------------ walking
 
+  /** Walking distance (tiles) the clock counts as one second, so trips cost the same game time at any on-screen pace. */
+  private clockPace() { return this.map.outdoor ? WALK.clockOutdoor : WALK.clockIndoor; }
+
   /** Puts the player on a tile's centre. */
   private placePlayer(x: number, y: number) {
     const p = this.player;
@@ -538,7 +547,8 @@ export class WorldScene extends Phaser.Scene {
     }
 
     if (moved > 1e-4) {
-      handleEvents(walkTime(s, dt / this.map.secPerMinute));
+      // The clock runs on distance walked, at the pace the day is balanced for
+      handleEvents(walkTime(s, moved / this.clockPace() / this.map.secPerMinute));
       if (s.mapId !== this.map.id || ctx.state !== s) return false;
       if (Math.abs(vx) > Math.abs(vy) + 0.1) { p.facing = 'side'; p.flip = vx < 0; } else { p.facing = vy < 0 ? 'up' : 'down'; p.flip = false; }
       p.anim += moved;
@@ -676,7 +686,7 @@ export class WorldScene extends Phaser.Scene {
     if (o) {
       let len = 0, x = this.pos.x, y = this.pos.y;
       for (const q of this.route?.pts ?? []) { len += Math.hypot(q.x - x, q.y - y); x = q.x; y = q.y; }
-      const min = Math.max(1, Math.round(len / this.player.speed / this.map.secPerMinute));
+      const min = Math.max(1, Math.round(len / this.clockPace() / this.map.secPerMinute));
       const mode = this.driving ? 'park, then [G] to walk' : this.route?.auto ? 'walking there' : '[G] walk it for me';
       text = `→ ${o.label} · about ${min} min on foot · ${mode} · [X] clear`;
     }
@@ -780,7 +790,7 @@ export class WorldScene extends Phaser.Scene {
       if (seen.has(sp.label)) continue;
       seen.add(sp.label);
       const drive = Math.round(Math.hypot(sp.x - c.x, sp.y - c.y) * 5);
-      const walk = dest ? Math.max(1, Math.round(Math.hypot(sp.x - dest.x, sp.y - dest.y) / this.player.speed / this.map.secPerMinute)) : 0;
+      const walk = dest ? Math.max(1, Math.round(Math.hypot(sp.x - dest.x, sp.y - dest.y) / this.clockPace() / this.map.secPerMinute)) : 0;
       out.push({ spot: sp, note: `${sp.kind === 'curb' ? 'curb bay' : 'lot'} · ${drive} m away${dest ? ` · ${walk} min walk to ${o!.label}` : ''}` });
       if (out.length >= 8) break;
     }
