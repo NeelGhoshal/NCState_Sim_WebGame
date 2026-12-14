@@ -32,7 +32,7 @@ export function mountHud() {
   bus.on('map', render);
   bus.on('prompt', (text: string | null) => {
     prompt.hidden = !text || !!ctx.modal;
-    if (text) prompt.innerHTML = `<kbd>E</kbd> ${esc(text)}`;
+    if (text) prompt.innerHTML = `<kbd>E</kbd> ${esc(text).replace(/\[(\w)\]/g, '<kbd>$1</kbd>')}`;
   });
   render();
 }

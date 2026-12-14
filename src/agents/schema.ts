@@ -175,3 +175,17 @@ export function validateTextReply(reply: unknown, times: number[]): Checked<{ sa
     warnings: [],
   };
 }
+
+/**
+ * A passerby's line: words and suggested replies, nothing the game applies. Rejects a line that
+ * names a clock time. Mirrors validate_passerby in ai/app/validate.py.
+ */
+export function validatePasserby(line: unknown): Checked<{ say: string; replies: string[] }> {
+  if (!line || typeof line !== 'object' || Array.isArray(line)) return { ok: false, error: 'not an object' };
+  const o = line as Record<string, unknown>;
+  const say = str(o.say, 300).replace(/^["'\s]+|["'\s]+$/g, '');
+  if (!say) return { ok: false, error: 'missing "say"' };
+  if (clockTimes(say).size) return { ok: false, error: 'mentions a clock time' };
+  const replies = Array.isArray(o.replies) ? o.replies.map((r) => str(r, 90)).filter(Boolean).slice(0, 3) : [];
+  return { ok: true, value: { say, replies }, warnings: [] };
+}

@@ -13,8 +13,10 @@ import { N } from '../data/names';
 import { type AgentTurn, type Reflection, allowedActions, agentHere, fmtTime, upcoming } from '../engine/engine';
 import type { GameState } from '../engine/state';
 import { post, type CallUsage } from './gateway';
-import { validateTextReply, validateTurn, validateTexts, validateVoteReasons, type TextPurpose } from './schema';
-import { fallbackOpener, fallbackTextReply, fallbackTurn, fallbackReflection, fallbackRecap, fallbackEpilogue } from './fallback';
+import { validatePasserby, validateTextReply, validateTurn, validateTexts, validateVoteReasons, type TextPurpose } from './schema';
+import { fallbackOpener, fallbackPasserby, fallbackTextReply, fallbackTurn, fallbackReflection, fallbackRecap, fallbackEpilogue } from './fallback';
+import type { Passerby } from '../engine/passerby';
+import { zoneAt } from '../engine/types';
 import type { Approach } from '../engine/approach';
 import { receiveReply, textPlans, textTimes, thread as textThread } from '../engine/textchat';
 import { agentWhere } from '../engine/schedule';
@@ -266,4 +268,24 @@ export async function textReply(s: GameState, id: string, playerText: string): P
   const msg = receiveReply(s, id, playerText, reply);
   recordEntry(s.session, { kind: 'textReply', agent: id, day: s.day, minute: s.minute, source, playerText, reply: { ...reply }, arrives: msg.minute, ...(warnings.length ? { warnings } : {}) });
   return { msg, source };
+}
+
+/**
+ * A passerby's next line in a quick chat (src/ui/passerby.ts). Words only: the engine has already
+ * charged the time and decided whether this is their last line. Scripted line on any failure.
+ */
+export async function passerbyTurn(s: GameState, p: Passerby, history: Line[], playerText: string, exchange: number, leaving: boolean): Promise<{ say: string; replies: string[]; source: Source }> {
+  const fallback = () => { s.usage.fallbacks++; return { ...fallbackPasserby(s, p, exchange, leaving), source: 'fallback' as Source }; };
+  if (playerText && blocked(playerText)) return { say: 'Uh, okay. I should go.', replies: [], source: 'fallback' };
+  const r = await ask<{ line: unknown }>(s, '/api/agent/passerby', {
+    university: N.university, day: s.day, minute: s.minute,
+    place: zoneAt(MAPS[s.mapId], s.x, s.y),
+    player: player(s),
+    passerby: { name: p.name, pronouns: p.pronouns, year: p.year, major: p.major, doing: p.doing, vibe: p.vibe },
+    history: history.slice(-12), playerText, leaving,
+  });
+  // Second guard: the service checked already, but the client never trusts the network.
+  const checked = r ? validatePasserby(r.line) : null;
+  if (!checked?.ok || blocked(checked.value.say)) return fallback();
+  return { ...checked.value, source: 'llm' };
 }

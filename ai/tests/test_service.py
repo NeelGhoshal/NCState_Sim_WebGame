@@ -304,3 +304,53 @@ def test_validate_text_reply():
         validate_text_reply('{"say":"see you at 7:30"}', [1080])
     with pytest.raises(Invalid):
         validate_text_reply('{"say":""}', [])
+
+
+PASSERBY_REQ = {
+    "university": "Test U", "day": 1, "minute": 610, "place": "the Brickyard",
+    "player": {"name": "Alex", "pronouns": "they/them"},
+    "passerby": {"name": "Priya", "pronouns": "she/her", "year": "sophomore", "major": "statistics",
+                 "doing": "heading to lunch", "vibe": "dry sense of humor"},
+    "history": [{"who": "agent", "text": "Oh, hey."}],
+    "playerText": "what are you studying?",
+}
+
+
+def test_passerby_ok():
+    seen = {}
+
+    async def chat(messages, tier, max_tokens=500, temperature=0.8):
+        seen["messages"] = messages
+        return ChatResult('{"say":"Stats. Mostly I study the vending machine.","replies":["ha","same","what year?","extra"]}', "fake", 60, 12)
+
+    r = TestClient(create_app(chat=chat, provider_info=INFO)).post("/api/agent/passerby", json=PASSERBY_REQ).json()
+    assert r["ok"] and r["line"]["say"].startswith("Stats") and len(r["line"]["replies"]) == 3
+    assert r["usage"]["tier"] == "small"
+    prompt = seen["messages"][1]["content"]
+    assert "heading to lunch" in prompt and "what are you studying?" in prompt and "the Brickyard" in prompt
+    assert "Priya" in seen["messages"][0]["content"] and "statistics" in seen["messages"][0]["content"]
+
+
+def test_passerby_greets_and_says_goodbye():
+    seen = {}
+
+    async def chat(messages, tier, max_tokens=500, temperature=0.8):
+        seen.setdefault("prompts", []).append(messages[1]["content"])
+        return ChatResult('{"say":"Hi!","replies":[]}', "fake", 10, 5)
+
+    c = TestClient(create_app(chat=chat, provider_info=INFO))
+    assert c.post("/api/agent/passerby", json={**PASSERBY_REQ, "playerText": "", "history": []}).json()["ok"]
+    assert c.post("/api/agent/passerby", json={**PASSERBY_REQ, "leaving": True}).json()["ok"]
+    assert "walked up to you" in seen["prompts"][0] and "last line" in seen["prompts"][1]
+
+
+def test_passerby_rejects_times_and_bad_output():
+    assert client_with('{"say":"meet me at 7pm"}').post("/api/agent/passerby", json=PASSERBY_REQ).json()["ok"] is False
+    assert client_with('{"replies":["a"]}').post("/api/agent/passerby", json=PASSERBY_REQ).json()["ok"] is False
+    assert client_with("not json").post("/api/agent/passerby", json=PASSERBY_REQ).json()["ok"] is False
+    assert client_with(None).post("/api/agent/passerby", json=PASSERBY_REQ).json()["ok"] is False
+
+
+def test_passerby_filters_player_input():
+    r = client_with('{"say":"x"}').post("/api/agent/passerby", json={**PASSERBY_REQ, "playerText": "kys"}).json()
+    assert r["ok"] and r["filtered"] and r["line"]["say"]

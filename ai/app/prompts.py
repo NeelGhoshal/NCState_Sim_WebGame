@@ -1,8 +1,8 @@
 """Prompt builders. Each takes a request snapshot and returns chat messages."""
 from __future__ import annotations
 
-from .models import (EpilogueRequest, RecapRequest, ReflectRequest, TextReplyRequest, TextsRequest, TurnRequest,
-                     VoteReasonsRequest)
+from .models import (EpilogueRequest, PasserbyRequest, RecapRequest, ReflectRequest, TextReplyRequest, TextsRequest,
+                     TurnRequest, VoteReasonsRequest)
 
 
 def fmt_time(minute: int) -> str:
@@ -194,4 +194,29 @@ def text_reply_messages(req: TextReplyRequest) -> list[dict]:
             "new plans, or promise anything by text; if they ask, say you will talk in person. Mention no clock time that is "
             "not in the plans above. Fit the relationship: warmer if it is high, cooler or brief if it is low.\n"
             'Return {"say": string, "relationship_delta": -1, 0 or 1, "memory": "one short sentence worth remembering, or empty"}.'},
+    ]
+
+
+def passerby_messages(req: PasserbyRequest) -> list[dict]:
+    """A passerby's next line. They have no history with the player and no power in the game."""
+    b, p = req.passerby, req.player
+    transcript = "\n".join(f"{p.name if l.who == 'player' else b.name}: {l.text}" for l in req.history[-10:])
+    if not req.playerText:
+        now = f"{p.name} ({p.pronouns}) just walked up to you. Greet them in one short line."
+    else:
+        now = f'{p.name} just said: "{req.playerText}"'
+    end = ("This is your last line: you need to go now. Wrap up warmly and say why you have to leave."
+           if req.leaving else "Keep the conversation going: answer them, and ask something back if it fits.")
+    return [
+        {"role": "system", "content": f"You are {b.name} ({b.pronouns}), a {b.year} studying {b.major} at {req.university}, "
+            "a person in a college life game. You are not one of the main characters and have never met the player. "
+            "Stay in character. Never mention being an AI or a game. Reply only with JSON."},
+        {"role": "user", "content": f"Right now: day {req.day}, {fmt_time(req.minute)}"
+            + (f", at {req.place}" if req.place else "") + f". You are {b.doing}. You come across as {b.vibe}.\n\n"
+            + (f"The conversation so far:\n{transcript}\n\n" if transcript else "")
+            + f"{now}\n{end}\n\n"
+            "Rules: talk like a real student, casual, one to three sentences, under 45 words. You cannot invite them "
+            "anywhere, make plans, give them anything, or mention a clock time. Refer to real people only by role "
+            "(a professor, the coach), never by name.\n"
+            'Return {"say": string, "replies": [up to 3 short things the player might say next]}.'},
     ]

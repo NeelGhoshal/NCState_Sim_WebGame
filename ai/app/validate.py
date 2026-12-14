@@ -191,3 +191,18 @@ def validate_text_reply(raw: str, times: list[int]) -> tuple[dict[str, Any], lis
         "relationship_delta": _int(o.get("relationship_delta"), -1, 1, 0),
         "memory": _str(o.get("memory"), 200),
     }, []
+
+
+def validate_passerby(raw: str) -> dict[str, Any]:
+    """A passerby's line: words and suggested replies, nothing the game applies. Rejects a line that
+    names a clock time (it could promise a plan that does not exist). Mirrors validatePasserby in
+    src/agents/schema.ts."""
+    o = extract_json(raw)
+    say = _str(o.get("say"), 300).strip("\"' ")
+    if not say:
+        raise Invalid('missing "say"')
+    if clock_times(say):
+        raise Invalid("mentions a clock time")
+    raw_replies = o.get("replies")
+    replies = [r for r in (_str(x, 90) for x in raw_replies) if r][:3] if isinstance(raw_replies, list) else []
+    return {"say": say, "replies": replies}

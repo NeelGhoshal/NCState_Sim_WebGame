@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import { ctx, bus, save } from '../core';
 import { MAPS } from '../maps/index';
-import { AGENTS, CROWD_LINES } from '../data/agents';
+import { AGENTS } from '../data/agents';
+import { passerbyFor } from '../engine/passerby';
 import {
   agentHere, walkTime, passTime, busRunning, BUS, boardBus, leaveBus, struckByCar, startDriving, parkCar, redLightTicket, TALK_RANGE,
 } from '../engine/engine';
@@ -44,7 +45,8 @@ interface Walker {
   speed: number;              // tiles per second
 }
 
-interface CrowdMember { w: Walker; wait: number; sitter: boolean }
+/** Someone in the crowd. `seed` (their spawn tile) makes them the same passerby every time. */
+interface CrowdMember { w: Walker; wait: number; sitter: boolean; seed: number }
 
 const CROWD_COLORS = ['#c0392b', '#2c3e50', '#16a085', '#8e44ad', '#d35400', '#7f8c8d', '#27ae60', '#2980b9', '#f1c40f', '#e84393'];
 const SKINS = ['#f1d0b0', '#e0b48f', '#c68e63', '#a8754f', '#8d5a3b', '#5e3a24'];
@@ -114,7 +116,7 @@ export class WorldScene extends Phaser.Scene {
 
   create() {
     this.cursors = this.input.keyboard!.createCursorKeys();
-    this.keys = this.input.keyboard!.addKeys('W,A,S,D,E,SPACE,P,M,O,G,X,K') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = this.input.keyboard!.addKeys('W,A,S,D,E,SPACE,P,M,O,G,X,K,T') as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard!.disableGlobalCapture();
     this.keys.E.on('down', () => this.tryInteract());
     this.keys.SPACE.on('down', () => this.tryInteract());
@@ -128,6 +130,12 @@ export class WorldScene extends Phaser.Scene {
     this.keys.X.on('down', () => { if (!typing() && !ctx.modal && this.objective) this.clearObjective(); });
     bus.on('goto', () => { if (ctx.state && !ctx.modal) openObjectives(this.objective); });
     this.keys.K.on('down', () => { if (!typing() && !ctx.modal) this.openParkPicker(); });
+    // T talks to the nearest person, even when E would use a counter or desk next to them
+    this.keys.T.on('down', () => {
+      if (typing() || ctx.modal || !ctx.state || this.driving || this.riding) return;
+      const t = this.talkTarget();
+      if (t) this.talk(t.t);
+    });
     bus.on('autopark', () => { if (!ctx.modal) this.openParkPicker(); });
     bus.on('objective', (o: Objective | null) => this.setObjective(o));
     this.routeGfx = this.add.graphics().setDepth(6);
@@ -925,7 +933,7 @@ export class WorldScene extends Phaser.Scene {
       const tex = this.personTexture(`crowd:${col.skin}${col.hair}${col.shirt}${col.pants}`, col);
       const w = this.makeWalker(tex, p.x, p.y, 2.2);
       w.img.setAlpha(0.92);
-      this.crowd.push({ w, wait: this.rng.between(2, 15), sitter: i % 3 !== 0 });
+      this.crowd.push({ w, wait: this.rng.between(2, 15), sitter: i % 3 !== 0, seed: p.y * this.map.w + p.x });
     }
   }
 
@@ -1033,6 +1041,22 @@ export class WorldScene extends Phaser.Scene {
       if (cheb(BUS_STOPS[b.at], me) <= 2) return { type: 'board', stop: b.at, bus: b };
     }
     if (this.map.id === 'campus' && Math.hypot(s.car.x - this.pos.x, s.car.y - this.pos.y) < 2.4) return { type: 'car' };
+    const person = this.talkTarget();
+    // Someone right next to you wins; otherwise a thing you are touching beats a person two tiles
+    // away (T still talks to them).
+    if (person && person.d <= 1) return person.t;
+    for (const it of this.map.interactables) {
+      const dx = Math.max(it.x - s.x, 0, s.x - (it.x + it.w - 1));
+      const dy = Math.max(it.y - s.y, 0, s.y - (it.y + it.h - 1));
+      if (Math.max(dx, dy) <= 1) return { type: 'obj', it };
+    }
+    return person?.t ?? null;
+  }
+
+  /** The nearest person you could talk to: a main character within talking range, else a passerby beside you. */
+  private talkTarget(): { d: number; t: Target } | null {
+    const s = ctx.state!;
+    const me = { x: s.x, y: s.y };
     let best: { d: number; t: Target } | null = null;
     for (const def of AGENTS) {
       const a = this.agents.get(def.id)!;
@@ -1040,18 +1064,23 @@ export class WorldScene extends Phaser.Scene {
       const d = cheb(a, me);
       if (d <= TALK_RANGE && (!best || d < best.d)) best = { d, t: { type: 'agent', id: def.id } };
     }
-    // Someone right next to you wins; otherwise a thing you are touching beats a person two tiles away.
-    if (best && best.d <= 1) return best.t;
-    for (const it of this.map.interactables) {
-      const dx = Math.max(it.x - s.x, 0, s.x - (it.x + it.w - 1));
-      const dy = Math.max(it.y - s.y, 0, s.y - (it.y + it.h - 1));
-      if (Math.max(dx, dy) <= 1) return { type: 'obj', it };
-    }
-    if (best) return best.t;
+    if (best) return best;
+    let near: CrowdMember | null = null, nd = Infinity;
     for (const c of this.crowd) {
-      if (cheb(c.w, me) <= 1) return { type: 'crowd', line: CROWD_LINES[(c.w.x * 7 + c.w.y) % CROWD_LINES.length] };
+      const d = Math.hypot(c.w.img.x / TS - this.pos.x, c.w.img.y / TS - this.pos.y);
+      if (d < 1.8 && d < nd) { nd = d; near = c; }
     }
-    return null;
+    return near ? { d: 1, t: { type: 'crowd', p: passerbyFor(this.map.id, near.seed, this.map.outdoor) } } : null;
+  }
+
+  /** Starts a conversation; a passerby stops walking while you talk. */
+  private talk(t: Target) {
+    if (this.route?.auto) { this.route.auto = false; this.routeChanged(); }
+    if (t.type === 'crowd') {
+      const c = this.crowd.find((m) => passerbyFor(this.map.id, m.seed, this.map.outdoor).key === t.p.key);
+      if (c) { c.w.path = []; c.wait = 25; }
+    }
+    interact(t);
   }
 
   private describe(t: SceneTarget): string {
@@ -1083,8 +1112,7 @@ export class WorldScene extends Phaser.Scene {
     if (t.type === 'alight') return this.alight(t.stop);
     if (t.type === 'car') return this.getInCar();
     if (t.type === 'park') return this.getOutOfCar();
-    if (this.route?.auto) { this.route.auto = false; this.routeChanged(); }
-    interact(t);
+    this.talk(t);
   }
 
   update(_time: number, deltaMs: number) {
@@ -1165,14 +1193,16 @@ export class WorldScene extends Phaser.Scene {
 
     // Interaction prompt
     this.target = this.findTarget();
-    const prompt = this.target ? this.describe(this.target) : '';
+    let prompt = this.target ? this.describe(this.target) : '';
+    // A counter or desk took E: say how to talk to the person beside it
+    if (this.target?.type === 'obj') { const person = this.talkTarget(); if (person) prompt += ` · [T] ${describeTarget(person.t)}`; }
     if (prompt !== this.lastPrompt) { this.lastPrompt = prompt; bus.emit('prompt', prompt || null); }
   }
 }
 
 function describeTarget(t: Target): string {
   if (t.type === 'agent') return `Talk to ${AGENTS.find((a) => a.id === t.id)!.name}`;
-  if (t.type === 'crowd') return 'Say hi';
+  if (t.type === 'crowd') return 'Chat with this student';
   return t.it.label;
 }
 

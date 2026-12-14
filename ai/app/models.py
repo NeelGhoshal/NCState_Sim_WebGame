@@ -214,3 +214,26 @@ class TextReplyRequest(BaseModel):
     playerText: str = Field(max_length=200)
     plans: list[str] = Field(default=[], max_length=6)  # what is arranged with the player today, from the engine
     times: list[int] = Field(default=[], max_length=8)   # the only clock times the answer may mention
+
+
+class Passerby(BaseModel):
+    """Someone around campus who is not a main character. Invented by the game from fixed lists."""
+    name: str = Field(max_length=40)
+    pronouns: str = Field(max_length=20)
+    year: str = Field(max_length=40)
+    major: str = Field(max_length=60)
+    doing: str = Field(max_length=120)  # what they are up to when the player walks up
+    vibe: str = Field(max_length=80)    # how they come across
+
+
+class PasserbyRequest(BaseModel):
+    """A quick chat with a passerby. Words only: the engine charges the time and decides when they leave."""
+    university: str
+    day: int
+    minute: int
+    place: str = Field(default="", max_length=120)
+    player: Person
+    passerby: Passerby
+    history: list[TextLine] = Field(default=[], max_length=12)
+    playerText: str = Field(default="", max_length=300)  # empty: they greet the player
+    leaving: bool = False  # the engine says this is their last line

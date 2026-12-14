@@ -176,7 +176,7 @@ function showIntro() {
     <ul class="small">${CLASSES.filter((c) => c.days.includes(1)).map((c) => `<li><b>${fmtTime(c.from)}</b> ${esc(c.code)} in ${esc(c.building)}${c.test?.day === 1 ? ` (${esc(c.test.label)})` : ''}</li>`).join('')}</ul>
     <ul class="tips">
       <li><b>WASD</b> or arrows to walk, or click where you want to go. The clock only moves when you do something.</li>
-      <li><b>E</b> to talk to people and use things. Each exchange costs 5 minutes.</li>
+      <li><b>E</b> to talk to people and use things: anyone in the crowd will chat, and the main characters remember you. <b>T</b> talks to the person nearest you, even beside a counter.</li>
       <li><b>P</b> opens your phone: schedule, texts, and scrolling to skip time.</li>
       <li><b>O</b> opens Go to: classes, dining halls, Talley and your room. Swipe in at the front desk of ${esc(N.bldg.fountain)}, then eat at any station.</li>
       <li>Go home to your bed in ${esc(N.bldg.tucker)} to sleep. If you are still out at 2 AM, you crash.</li>

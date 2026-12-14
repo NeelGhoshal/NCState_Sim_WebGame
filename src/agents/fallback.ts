@@ -4,6 +4,8 @@ import { FAVOR_BY_ID, favorDeadline } from '../engine/favors';
 import type { Approach } from '../engine/approach';
 import { type AgentTurn, type Allowed, type Reflection, fmtTime } from '../engine/engine';
 import type { GameState } from '../engine/state';
+import type { Passerby } from '../engine/passerby';
+import { PASSERBY_LINES } from '../data/passersby';
 
 function pick<T>(arr: T[], seed: number): T {
   return arr[Math.abs(seed) % arr.length];
@@ -166,4 +168,13 @@ const TEXT_REPLIES: Record<string, string[]> = {
 export function fallbackTextReply(s: GameState, agentId: string, playerText: string): { say: string; relationship_delta: number; memory: string } {
   const lines = TEXT_REPLIES[agentId] ?? ['ha, got it', 'talk later!', 'sounds good'];
   return { say: pick(lines, seedOf(s, agentId + playerText)), relationship_delta: 0, memory: `The player texted me: "${playerText.slice(0, 80)}"` };
+}
+
+/** A passerby's scripted line: a greeting, small talk, or goodbye. */
+export function fallbackPasserby(s: GameState, p: Passerby, exchange: number, leaving: boolean): { say: string; replies: string[] } {
+  const seed = seedOf(s, p.key + exchange);
+  if (exchange === 0) return { say: pick(PASSERBY_LINES.open, seed), replies: [`What are you up to?`, `What's your major?`, 'Just saying hi!'] };
+  if (leaving) return { say: pick(PASSERBY_LINES.leave, seed), replies: [] };
+  const extra = exchange === 1 ? ` I'm ${p.doing}, honestly.` : exchange === 2 ? ` ${p.major[0].toUpperCase()}${p.major.slice(1)} keeps me busy.` : '';
+  return { say: pick(PASSERBY_LINES.reply, seed) + extra, replies: ['Ha, yeah.', 'How is your semester going?', 'Good luck with it!'] };
 }

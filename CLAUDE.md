@@ -42,7 +42,7 @@ game state between calls: the client sends a snapshot with each request.
 
 ```
 ai/                          Python AI service
-  app/main.py                FastAPI routes: /api/llm/status, /api/agent/turn, /api/agent/reflect, /api/agent/texts, /api/agent/text_reply, /api/agent/vote_reasons,
+  app/main.py                FastAPI routes: /api/llm/status, /api/agent/turn, /api/agent/reflect, /api/agent/texts, /api/agent/text_reply, /api/agent/passerby, /api/agent/vote_reasons,
                              /api/director/recap, /api/director/epilogue. create_app() takes a fake chat for tests.
   app/models.py              Request bodies (pydantic). Must match the payloads built in src/agents/runtime.ts.
   app/prompts.py             Prompt builders
@@ -62,6 +62,7 @@ src/data/venues.ts           Venues and menus as data rows (dining-hall stations
 src/data/classes.ts          The player's classes: building, MWF 50-min or TTh 75-min block, quiz/exam day
 src/data/agents.ts           Persona cards, schedules, invitations, scripted lines
 src/data/votes.ts            Club votes: options, voters (characters and offscreen members), preferences, effects
+src/data/passersby.ts        What a passerby can be (first names, years, majors, what they are doing), scripted lines
 src/engine/                  Pure TypeScript. No DOM, no Phaser, no network.
   state.ts, engine.ts        GameState; clock, meters, actions, dialogue rules, invitations, sleep
   schedule.ts, grid.ts       Agent locations by time; pathfinding
@@ -70,6 +71,7 @@ src/engine/                  Pure TypeScript. No DOM, no Phaser, no network.
   favors.ts                  Favors characters ask (window, cost, reward, deadline); sending texts with model drafts
   approach.ts                Characters who walk up and speak first: who, when, why, cooldowns
   textchat.ts                Texting characters back: limits, cost, reply timing, capped effect
+  passerby.ts                Passersby: stable invented people from the crowd; a chat only costs time
   memory.ts                  Which memories a character brings to a conversation
   persuade.ts                Requests the player makes (extension, rain check, notes): what is possible, capped odds, effects
   votes.ts                   Offscreen club votes: ballots from rules and lobbying, tally, feed, follow-up effect

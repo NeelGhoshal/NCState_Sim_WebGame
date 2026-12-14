@@ -15,12 +15,12 @@ from . import prompts
 from .config import load_env, pick_provider
 from .content_filter import blocked
 from .gateway import Chat, Gateway, Tier, Usage
-from .models import (EpilogueRequest, RecapRequest, ReflectRequest, TextReplyRequest, TextsRequest, TurnRequest,
+from .models import (EpilogueRequest, PasserbyRequest, RecapRequest, ReflectRequest, TextReplyRequest, TextsRequest, TurnRequest,
                      VoteReasonsRequest)
 from .rag import Retriever, prompt_lines
 from .rag.ingest import daily_is_fresh, run_daily
 from .rag.retrieve import when
-from .validate import (Invalid, validate_epilogue, validate_recap, validate_reflection, validate_text_reply,
+from .validate import (Invalid, validate_epilogue, validate_passerby, validate_recap, validate_reflection, validate_text_reply,
                        validate_texts, validate_turn, validate_vote_reasons)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -142,6 +142,24 @@ def create_app(chat: Chat | None = None, provider_info: dict | None = None,
         if blocked(reply["say"]):
             return failed("model output filtered", usage)
         return {"ok": True, "reply": reply, "warnings": warnings, "usage": usage.as_dict()}
+
+    @app.post("/api/agent/passerby")
+    async def passerby(req: PasserbyRequest) -> dict:
+        """A passerby's next line in a quick chat. Words only; the engine charges the time and decides
+        when they leave."""
+        if blocked(req.playerText):
+            return {"ok": True, "filtered": True, "line": {"say": "Uh, okay. I should go.", "replies": []},
+                    "warnings": ["player input filtered"], "usage": Usage().as_dict()}
+        raw, usage = await run(prompts.passerby_messages(req), "small", 200)
+        if raw is None:
+            return failed("no model output", usage)
+        try:
+            line = validate_passerby(raw)
+        except Invalid as e:
+            return failed(f"invalid passerby line: {e}", usage)
+        if blocked(line["say"]):
+            return failed("model output filtered", usage)
+        return {"ok": True, "line": line, "warnings": [], "usage": usage.as_dict()}
 
     @app.post("/api/agent/reflect")
     async def reflect(req: ReflectRequest) -> dict:

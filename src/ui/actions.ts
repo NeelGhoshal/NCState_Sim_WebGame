@@ -15,8 +15,10 @@ import { menu, toast, closeMenu } from './dom';
 import { openDialogue, closeDialogue } from './dialogue';
 import { closePhone } from './phone';
 import { showNight, showMorning, showEnd, startDrafting } from './screens';
+import { openPasserby } from './passerby';
+import type { Passerby } from '../engine/passerby';
 
-export type Target = { type: 'agent'; id: string } | { type: 'crowd'; line: string } | { type: 'obj'; it: Interactable };
+export type Target = { type: 'agent'; id: string } | { type: 'crowd'; p: Passerby } | { type: 'obj'; it: Interactable };
 
 let nightRunning = false;
 
@@ -43,7 +45,7 @@ export function after(r: Result) {
 export function interact(t: Target) {
   const s = ctx.state!;
   if (t.type === 'agent') return openDialogue(t.id);
-  if (t.type === 'crowd') return toast(`"${t.line}"`);
+  if (t.type === 'crowd') return openPasserby(t.p);
   const it = t.it;
   switch (it.kind) {
     case 'venue': return venueMenu(it.ref!, it.label);
