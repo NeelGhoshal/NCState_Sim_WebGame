@@ -9,6 +9,7 @@ import { reachable } from '../engine/grid';
 import { buildRoadNet, projectToNet, routeBetween, type NetPoint, type RoadNet, type RouteStep } from '../engine/roads';
 import type { BuildingMeta, BuildingStyle, GameMap, Ground, MapLine, ParkingSpot, Pt } from '../engine/types';
 import { isSolid } from '../engine/types';
+import { INTERIORS, interiorEntrance, interiorKind, interiorMapId } from './interior';
 import { N } from '../data/names';
 import { CLASSES } from '../data/classes';
 import osm from '../data/campusOsm.json';
@@ -206,6 +207,7 @@ export function buildCampus(): GameMap {
     b.set(e.door.x, e.door.y, 'door');
     b.portal(e.door.x, e.door.y, 'talley1', 31, side === 'north' ? 1 : 42);
     TALLEY_EXITS[side] = e.out;
+    b.label(e.out.x, e.out.y, B.talley, 'door');
   }
 
   // ---- Tucker Hall's front door leads in to your floor (src/maps/tucker.ts), where you sleep
@@ -213,6 +215,7 @@ export function buildCampus(): GameMap {
   b.set(tucker.door.x, tucker.door.y, 'door');
   b.portal(tucker.door.x, tucker.door.y, 'tucker', TUCKER_IN.x, TUCKER_IN.y);
   Object.assign(TUCKER_EXIT, tucker.out);
+  b.label(tucker.out.x, tucker.out.y, B.tucker, 'door');
   b.spot('c.dorm', tucker.out.x, tucker.out.y);
 
   // ---- Fountain Dining Hall: walk in, swipe at the desk, eat at the stations (src/maps/fountain.ts)
@@ -220,6 +223,42 @@ export function buildCampus(): GameMap {
   b.set(fountain.door.x, fountain.door.y, 'door');
   b.portal(fountain.door.x, fountain.door.y, 'fountain', FOUNTAIN_IN.x, FOUNTAIN_IN.y);
   Object.assign(FOUNTAIN_EXIT, fountain.out);
+  b.label(fountain.out.x, fountain.out.y, B.fountain, 'door');
+
+  // ---- Every other building you can go into: a door on the side facing the nearest walkway, a
+  // sign, and an interior generated from its real footprint the first time you go in (interior.ts)
+  const own = new Set<string>([B.talley, B.tucker, B.fountain]);
+  const venueIn: Record<string, string> = { [B.clark]: 'clark', 'Case Academic Center': 'case' };
+  venueShop.forEach((m, name) => {
+    const i = (N.hillsboroughVenues as readonly string[]).indexOf(name);
+    if (i === 1) venueIn[name] = 'brickline';
+    if (i === 3) venueIn[name] = 'nightowl';
+  });
+  const slugs = new Set<string>();
+  const walkway = (x: number, y: number) => ['sidewalk', 'plaza', 'crosswalk'].includes(b.g(x, y));
+  for (const [name, tiles] of tilesOf) {
+    const meta = metaOf.get(name)!;
+    const kind = interiorKind(name, meta.style);
+    if (own.has(name) || !kind || !meta.poly || tiles.length < 6) continue;
+    let e: { door: Pt; out: Pt };
+    try {
+      const c = { x: Math.round(meta.x + meta.w / 2), y: Math.round(meta.y + meta.h / 2) };
+      let toward = c;
+      try { toward = nearest(c, walkway, 30); } catch { /* no walkway near: the nearest open ground will do */ }
+      e = entrance(name, toward);
+    } catch { continue; }
+    if (b.g(e.door.x, e.door.y) !== 'bldg' || b.portals.some((p) => p.x === e.door.x && p.y === e.door.y)) continue;
+    let id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    while (slugs.has(id)) id += '-2';
+    slugs.add(id);
+    const levels = Math.max(1, meta.levels ?? 1);
+    const def = { id, name, kind, poly: meta.poly, floors: Math.min(3, levels), levels, door: e.door, out: e.out, venue: venueIn[name] };
+    INTERIORS[id] = def;
+    const inside = interiorEntrance(def);
+    b.set(e.door.x, e.door.y, 'door');
+    b.portal(e.door.x, e.door.y, interiorMapId(id, 0), inside.spawn.x, inside.spawn.y);
+    b.label(e.out.x, e.out.y, name, 'door');
+  }
 
   // ---- Things to do. Each class is held in its building (src/data/classes.ts).
   for (const c of CLASSES) {

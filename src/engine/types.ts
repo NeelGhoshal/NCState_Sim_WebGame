@@ -58,7 +58,8 @@ export interface MapVectors { lines: MapLine[]; areas: MapArea[] }
 
 export interface LabelMeta {
   x: number; y: number; text: string;
-  kind: 'road' | 'roadV' | 'zone' | 'sign' | 'note';
+  /** 'door': an entrance sign on the outside of a building. */
+  kind: 'road' | 'roadV' | 'zone' | 'sign' | 'note' | 'door';
 }
 
 export interface Zone { name: string; x: number; y: number; w: number; h: number }

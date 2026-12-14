@@ -14,10 +14,19 @@ let routeChip: HTMLElement;
 /** At the wheel: the HUD offers auto-park. */
 let driving = false;
 
-function bar(label: string, value: number, cls: string, invert = false) {
-  const v = Math.round(value);
+/** A circular gauge: the ring fills with the value; it turns red when it needs attention. */
+function ring(label: string, icon: string, value: number, cls: string, invert = false) {
+  const v = Math.max(0, Math.min(100, Math.round(value)));
   const warn = invert ? v >= 70 : v <= 25;
-  return `<div class="meter ${warn ? 'warn' : ''}"><span>${label}</span><div class="bar ${cls}"><div style="width:${v}%"></div></div><b>${v}</b></div>`;
+  const r = 22, c = 2 * Math.PI * r;
+  return `<div class="ring ${cls} ${warn ? 'warn' : ''}" title="${label}: ${v} of 100${warn ? (invert ? ' (eat something soon)' : ' (rest soon)') : ''}">
+    <svg viewBox="0 0 56 56" aria-hidden="true">
+      <circle class="track" cx="28" cy="28" r="${r}" />
+      <circle class="fill" cx="28" cy="28" r="${r}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${(c * (1 - v / 100)).toFixed(2)}" />
+    </svg>
+    <div class="ring-val"><span class="ring-icon">${icon}</span><b>${v}</b></div>
+    <span class="ring-label">${label}</span>
+  </div>`;
 }
 
 export function mountHud() {
@@ -52,9 +61,7 @@ function render() {
     <div class="hud-main panel">
       <div class="clock"><b>${fmtTime(s.minute)}</b><span>Day ${Math.min(s.day, 3)} of 3</span></div>
       <div class="where">${esc(zone)}${zone !== map.name ? ` <span class="muted">· ${esc(map.name)}</span>` : ''}</div>
-      ${bar('Energy', s.energy, 'energy')}
-      ${bar('Hunger', s.hunger, 'hunger', true)}
-      ${bar('Stress', s.stress, 'stress', true)}
+      <div class="rings">${ring('Energy', '⚡', s.energy, 'energy')}${ring('Hunger', '🍔', s.hunger, 'hunger', true)}</div>
       <div class="money"><span>${fmtMoney(s.money)}</span><span>${s.swipes} swipes</span><span>Knowledge ${Math.round(s.knowledge)}</span></div>
       ${s.outing ? `<div class="outing-row">🚶 With <b>${esc(AGENT_BY_ID[s.outing.agent].name.split(' ')[0])}</b>: ${esc(OUTING_BY_ID[s.outing.id].label)}
         <span class="muted">· go by ${fmtTime(s.outing.deadline % 1440)}</span> <button id="outing-cancel">Cancel</button></div>` : ''}

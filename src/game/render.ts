@@ -841,6 +841,15 @@ function drawLabels(c: CanvasRenderingContext2D, map: GameMap, view: Box) {
       const w = c.measureText(l.text).width + 14;
       c.fillStyle = 'rgba(20,20,26,0.82)'; c.fillRect(px - w / 2, py - 10, w, 20);
       c.fillStyle = '#ffd9d9'; c.fillText(l.text, px, py + 1);
+    } else if (l.kind === 'door') {
+      // An entrance sign: the building's name over a green "E to enter" plate
+      c.font = '700 12px system-ui, sans-serif';
+      const name = l.text.length > 30 ? `${l.text.slice(0, 29)}…` : l.text;
+      const w = Math.max(c.measureText(name).width, 64) + 18, y = py - 30;
+      c.fillStyle = 'rgba(16,52,34,0.92)'; c.strokeStyle = '#7be0a6'; c.lineWidth = 1.5;
+      c.beginPath(); c.roundRect(px - w / 2, y - 13, w, 30, 6); c.fill(); c.stroke();
+      c.fillStyle = '#ffffff'; c.fillText(name, px, y - 3);
+      c.font = '700 10px system-ui, sans-serif'; c.fillStyle = '#9ff0c0'; c.fillText('▼ ENTER · E', px, y + 10);
     } else if (l.kind === 'zone') {
       c.font = '700 20px system-ui, sans-serif'; c.globalAlpha = 0.55; outlinedText(c, l.text, px, py, '#fff', 'rgba(0,0,0,0.6)'); c.globalAlpha = 1;
     } else {

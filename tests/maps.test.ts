@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { MAPS } from '../src/maps/index';
+import { MAPS, allInteriorIds } from '../src/maps/index';
+import { INTERIORS } from '../src/maps/interior';
 import { AGENTS, ALL_INVITES } from '../src/data/agents';
 import { VENUES } from '../src/data/venues';
 import { BUS_STOPS } from '../src/maps/campus';
@@ -7,6 +8,10 @@ import { N } from '../src/data/names';
 import { reachable } from '../src/engine/grid';
 import { isSolid, type GameMap } from '../src/engine/types';
 
+// Building interiors are generated on first use; build them all so every check covers them
+const t0 = Date.now();
+for (const id of allInteriorIds()) void MAPS[id];
+const buildMs = Date.now() - t0;
 const maps = Object.values(MAPS);
 const key = (m: GameMap, x: number, y: number) => y * m.w + x;
 
@@ -118,3 +123,43 @@ describe('maps', () => {
     expect(MAPS.campus.buildings.filter((b) => b.name && b.style !== 'shop').length).toBeGreaterThan(120);
   });
 });
+
+describe('building interiors', () => {
+  it('there are plenty, built quickly', () => {
+    expect(Object.keys(INTERIORS).length).toBeGreaterThan(100);
+    expect(buildMs / allInteriorIds().length).toBeLessThan(150);
+  });
+
+  it('every building door on campus leads in, and the way out leads back to the same door', () => {
+    for (const d of Object.values(INTERIORS)) {
+      const ground = MAPS[`in:${d.id}:0`];
+      const inDoor = MAPS.campus.portals.find((p) => p.toMap === ground.id)!;
+      expect(inDoor, d.name).toBeDefined();
+      expect(MAPS.campus.labels.some((l) => l.kind === 'door' && l.text === d.name), `${d.name} has a sign`).toBe(true);
+      const out = ground.portals.find((p) => p.toMap === 'campus')!;
+      expect(out, `${d.name} has an exit`).toBeDefined();
+      expect({ x: out.tx, y: out.ty }).toEqual(d.out);
+    }
+  });
+
+  it('every floor can be reached by the stairs, and every room from the corridor', () => {
+    for (const d of Object.values(INTERIORS)) {
+      for (let f = 0; f < d.floors; f++) {
+        const m = MAPS[`in:${d.id}:${f}`];
+        expect(reach.has(m.id), `${m.name} is reachable`).toBe(true);
+        // Nearly all of the floor is reachable on foot (walls and furniture aside)
+        let open = 0;
+        for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (!isSolid(m, x, y)) open++;
+        expect(reach.get(m.id)!.size / open, m.name).toBeGreaterThan(0.97);
+      }
+    }
+  });
+
+  it('buildings you study in have tables to study at', () => {
+    const withTables = Object.values(INTERIORS).filter((d) => MAPS[`in:${d.id}:0`].interactables.some((i) => i.kind === 'study'));
+    expect(withTables.length).toBeGreaterThan(60);
+    const lib = Object.values(INTERIORS).find((d) => d.kind === 'library')!;
+    expect(MAPS[`in:${lib.id}:0`].interactables.some((i) => i.kind === 'study' && i.ref === 'library')).toBe(true);
+  });
+});
+

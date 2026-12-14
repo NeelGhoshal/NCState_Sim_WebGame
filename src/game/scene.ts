@@ -11,7 +11,7 @@ import type { GameState } from '../engine/state';
 import { moveBody, footpathAssist, stepCar, drivable, canPark, spotUnder, spotsNear, carPoints, type CarBody } from './motion';
 import { planDrive, spotApproach } from './autopark';
 import { openObjectives, type Objective } from '../ui/objectives';
-import { type GameMap, type ParkingSpot, type Pt, isSolid } from '../engine/types';
+import { type GameMap, type ParkingSpot, type Portal, type Pt, isSolid } from '../engine/types';
 import {
   CHUNK, FACINGS, FRAMES, type Facing, isChunked, renderPerson, renderTag, TS,
   CAR_PALETTE, renderCar, renderBus, renderCarSignal, renderWalkHead,
@@ -30,7 +30,7 @@ import { menu, toast } from '../ui/dom';
 const WALK = { outdoor: 4, indoor: 3.5, clockOutdoor: 6, clockIndoor: 5 };
 
 /** What E does in the scene: the shared targets, plus getting on and off the bus. */
-type SceneTarget = Target | { type: 'board'; stop: string; bus: Vehicle } | { type: 'alight'; stop: string } | { type: 'car' } | { type: 'park' };
+type SceneTarget = Target | { type: 'board'; stop: string; bus: Vehicle } | { type: 'alight'; stop: string } | { type: 'car' } | { type: 'park' } | { type: 'door'; portal: Portal };
 
 interface Walker {
   img: Phaser.GameObjects.Image;
@@ -581,13 +581,7 @@ export class WorldScene extends Phaser.Scene {
       this.trail = { x: s.x, y: s.y };
       s.x = tx; s.y = ty; p.x = tx; p.y = ty;
       const portal = this.map.portals.find((q) => q.x === tx && q.y === ty);
-      if (portal) {
-        s.mapId = portal.toMap; s.x = portal.tx; s.y = portal.ty;
-        save();
-        bus.emit('state');
-        this.loadMap();
-        return false;
-      }
+      if (portal) { this.goThrough(portal); return false; }
       bus.emit('state');
       this.checkArrival();
     }
@@ -1054,15 +1048,47 @@ export class WorldScene extends Phaser.Scene {
     }
     if (this.map.id === 'campus' && Math.hypot(s.car.x - this.pos.x, s.car.y - this.pos.y) < 2.4) return { type: 'car' };
     const person = this.talkTarget();
-    // Someone right next to you wins; otherwise a thing you are touching beats a person two tiles
-    // away (T still talks to them).
-    if (person && person.d <= 1) return person.t;
+    // A main character right next to you wins; then a door beside you; then a thing you are
+    // touching (a study table, a counter) beats a passerby or someone two tiles away. T still
+    // talks to the nearest person.
+    if (person && person.d <= 1 && person.t.type === 'agent') return person.t;
+    const door = this.doorBeside();
+    if (door) return { type: 'door', portal: door };
     for (const it of this.map.interactables) {
       const dx = Math.max(it.x - s.x, 0, s.x - (it.x + it.w - 1));
       const dy = Math.max(it.y - s.y, 0, s.y - (it.y + it.h - 1));
       if (Math.max(dx, dy) <= 1) return { type: 'obj', it };
     }
     return person?.t ?? null;
+  }
+
+  /** A door, exit or flight of stairs right beside you (not under you: stepping on it goes through). */
+  private doorBeside(): Portal | null {
+    const s = ctx.state!;
+    for (const p of this.map.portals) if (Math.max(Math.abs(p.x - s.x), Math.abs(p.y - s.y)) === 1) return p;
+    return null;
+  }
+
+  /** Through a door, exit or stairs: onto the other map. */
+  private goThrough(p: Portal) {
+    const s = ctx.state!;
+    s.mapId = p.toMap; s.x = p.tx; s.y = p.ty;
+    save();
+    bus.emit('state');
+    this.loadMap();
+  }
+
+  /** What E says at a door: enter the building, leave it, or take the stairs. */
+  private doorLabel(p: Portal): string {
+    const to = MAPS[p.toMap];
+    if (!to) return 'Go through';
+    const g = this.map.ground[p.y * this.map.w + p.x];
+    const floor = to.name.split(' · ').slice(1).join(' · ');
+    if (p.toMap === 'campus') return 'Exit to campus';
+    if (g === 'stairsUp') return `Go upstairs${floor ? ` to ${floor}` : ''}`;
+    if (g === 'stairsDown') return `Go downstairs${floor ? ` to ${floor}` : ''}`;
+    if (this.map.id === 'campus') return `Enter ${to.name.split(' · ')[0]}`;
+    return `Go to ${to.name}`;
   }
 
   /** The nearest person you could talk to: a main character within talking range, else a passerby beside you. */
@@ -1099,6 +1125,7 @@ export class WorldScene extends Phaser.Scene {
     if (t.type === 'board') return 'Board the Wolfline (free)';
     if (t.type === 'alight') return `Get off at ${BUS_STOPS[t.stop].name}`;
     if (t.type === 'car') return 'Drive your car';
+    if (t.type === 'door') return this.doorLabel(t.portal);
     if (t.type === 'park') {
       return canPark(this.map, this.driving!) ? 'Park here and get out' : 'No parking here: find a lot or a marked space, or press K to auto-park';
     }
@@ -1124,6 +1151,7 @@ export class WorldScene extends Phaser.Scene {
     if (t.type === 'alight') return this.alight(t.stop);
     if (t.type === 'car') return this.getInCar();
     if (t.type === 'park') return this.getOutOfCar();
+    if (t.type === 'door') return this.goThrough(t.portal);
     this.talk(t);
   }
 

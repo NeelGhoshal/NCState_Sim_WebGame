@@ -54,9 +54,13 @@ export function interact(t: Target) {
       { label: 'Rest', detail: '30 min · energy, stress', onClick: () => after(rest(s)) },
       { label: 'People-watch', detail: '15 min', onClick: () => after(wait(s, 15)) },
     ]);
-    case 'study': return menu(it.label, 'Quiet floors, good light. Studying here is more effective.', [
-      { label: 'Study in the library', detail: '60 min · knowledge ×1.3', onClick: () => after(study(s, 'library')) },
-    ]);
+    case 'study': return it.ref === 'library'
+      ? menu(it.label, 'Quiet floors, good light. Studying here is more effective.', [
+        { label: 'Study in the library', detail: '60 min · knowledge ×1.3', onClick: () => after(study(s, 'library')) },
+      ])
+      : menu(it.label, 'A free table. Spread out your notes.', [
+        { label: 'Study at this table', detail: '60 min · knowledge', onClick: () => after(study(s, 'booth')) },
+      ]);
     case 'class': {
       const c = CLASS_BY_ID[it.ref!];
       const st = classStatus(s, c.id);
