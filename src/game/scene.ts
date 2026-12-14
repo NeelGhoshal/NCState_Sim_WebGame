@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { ctx, bus, save } from '../core';
 import { MAPS } from '../maps/index';
 import { AGENTS } from '../data/agents';
-import { passerbyFor } from '../engine/passerby';
+import { passerbyFor, passerbyName, type PasserbyName } from '../engine/passerby';
 import {
   agentHere, walkTime, passTime, busRunning, BUS, boardBus, leaveBus, struckByCar, startDriving, parkCar, redLightTicket, TALK_RANGE,
 } from '../engine/engine';
@@ -46,7 +46,7 @@ interface Walker {
 }
 
 /** Someone in the crowd. `seed` (their spawn tile) makes them the same passerby every time. */
-interface CrowdMember { w: Walker; wait: number; sitter: boolean; seed: number }
+interface CrowdMember { w: Walker; wait: number; sitter: boolean; seed: number; who: PasserbyName }
 
 const CROWD_COLORS = ['#c0392b', '#2c3e50', '#16a085', '#8e44ad', '#d35400', '#7f8c8d', '#27ae60', '#2980b9', '#f1c40f', '#e84393'];
 const SKINS = ['#f1d0b0', '#e0b48f', '#c68e63', '#a8754f', '#8d5a3b', '#5e3a24'];
@@ -931,13 +931,17 @@ export class WorldScene extends Phaser.Scene {
     const spots = this.map.crowdSpots.filter((p) => !isSolid(this.map, p.x, p.y));
     const n = Math.min(spots.length, Math.round(this.map.crowd * factor));
     const shuffled = this.rng.shuffle(spots.slice());
+    // Everyone around you has their own name
+    const taken = new Set<string>();
     for (let i = 0; i < n; i++) {
       const p = shuffled[i];
       const col = { skin: this.rng.pick(SKINS), hair: this.rng.pick(HAIRS), shirt: this.rng.pick(CROWD_COLORS), pants: this.rng.pick(['#2b2f45', '#33363d', '#5a4a3a', '#1e2230']) };
       const tex = this.personTexture(`crowd:${col.skin}${col.hair}${col.shirt}${col.pants}`, col);
       const w = this.makeWalker(tex, p.x, p.y, 2.2);
       w.img.setAlpha(0.92);
-      this.crowd.push({ w, wait: this.rng.between(2, 15), sitter: i % 3 !== 0, seed: p.y * this.map.w + p.x });
+      const seed = p.y * this.map.w + p.x, who = passerbyName(this.map.id, seed, taken);
+      taken.add(who.name);
+      this.crowd.push({ w, wait: this.rng.between(2, 15), sitter: i % 3 !== 0, seed, who });
     }
   }
 
@@ -1078,14 +1082,14 @@ export class WorldScene extends Phaser.Scene {
       const d = Math.hypot(c.w.img.x / TS - this.pos.x, c.w.img.y / TS - this.pos.y);
       if (d < 1.8 && d < nd) { nd = d; near = c; }
     }
-    return near ? { d: 1, t: { type: 'crowd', p: passerbyFor(this.map.id, near.seed, this.map.outdoor) } } : null;
+    return near ? { d: 1, t: { type: 'crowd', p: passerbyFor(this.map.id, near.seed, this.map.outdoor, near.who) } } : null;
   }
 
   /** Starts a conversation; a passerby stops walking while you talk. */
   private talk(t: Target) {
     if (this.route?.auto) { this.route.auto = false; this.routeChanged(); }
     if (t.type === 'crowd') {
-      const c = this.crowd.find((m) => passerbyFor(this.map.id, m.seed, this.map.outdoor).key === t.p.key);
+      const c = this.crowd.find((m) => `${this.map.id}:${m.seed}` === t.p.key);
       if (c) { c.w.path = []; c.wait = 25; }
     }
     interact(t);

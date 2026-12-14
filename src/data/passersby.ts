@@ -1,18 +1,24 @@
 // The people around campus who are not main characters: what a passerby can be. Every one is
 // fictional, picked from these lists by a stable hash (src/engine/passerby.ts), so the same person
-// is the same person if you talk to them again. Names are common first names only.
+// is the same person if you talk to them again. The people around you never share a name.
 
+/** First names, each with the pronouns that person uses. */
 export const PASSERBY_NAMES: { name: string; pronouns: string }[] = [
-  { name: 'Aiden', pronouns: 'he/him' }, { name: 'Bri', pronouns: 'she/her' }, { name: 'Carlos', pronouns: 'he/him' },
-  { name: 'Dana', pronouns: 'they/them' }, { name: 'Elena', pronouns: 'she/her' }, { name: 'Femi', pronouns: 'he/him' },
-  { name: 'Grace', pronouns: 'she/her' }, { name: 'Hiro', pronouns: 'he/him' }, { name: 'Imani', pronouns: 'she/her' },
-  { name: 'Jess', pronouns: 'she/her' }, { name: 'Kai', pronouns: 'they/them' }, { name: 'Leo', pronouns: 'he/him' },
-  { name: 'Mina', pronouns: 'she/her' }, { name: 'Nate', pronouns: 'he/him' }, { name: 'Olu', pronouns: 'he/him' },
-  { name: 'Priya', pronouns: 'she/her' }, { name: 'Quinn', pronouns: 'they/them' }, { name: 'Rosa', pronouns: 'she/her' },
-  { name: 'Sid', pronouns: 'he/him' }, { name: 'Tessa', pronouns: 'she/her' }, { name: 'Uriel', pronouns: 'he/him' },
-  { name: 'Val', pronouns: 'they/them' }, { name: 'Wes', pronouns: 'he/him' }, { name: 'Xi', pronouns: 'she/her' },
-  { name: 'Yara', pronouns: 'she/her' }, { name: 'Zeke', pronouns: 'he/him' }, { name: 'Ana', pronouns: 'she/her' },
-  { name: 'Ben', pronouns: 'he/him' }, { name: 'Cam', pronouns: 'they/them' }, { name: 'Deja', pronouns: 'she/her' },
+  ...['Aiden', 'Carlos', 'Femi', 'Hiro', 'Leo', 'Nate', 'Olu', 'Sid', 'Uriel', 'Wes', 'Zeke', 'Ben', 'Marcus', 'Theo',
+    'Isaac', 'Rafael', 'Kwame', 'Arjun', 'Diego', 'Malik', 'Owen', 'Luis', 'Tariq', 'Gabe', 'Hugo', 'Jamal', 'Eli',
+    'Tomas', 'Ravi', 'Connor'].map((name) => ({ name, pronouns: 'he/him' })),
+  ...['Bri', 'Elena', 'Grace', 'Imani', 'Jess', 'Mina', 'Priya', 'Rosa', 'Tessa', 'Xi', 'Yara', 'Ana', 'Deja', 'Lena',
+    'Sofia', 'Nadia', 'Keisha', 'Hana', 'Chloe', 'Amara', 'Ivy', 'Lucia', 'Meera', 'Zoe', 'Fatima', 'Claire', 'Noor',
+    'Ruth', 'Talia', 'Wren'].map((name) => ({ name, pronouns: 'she/her' })),
+  ...['Dana', 'Kai', 'Quinn', 'Val', 'Cam', 'Rowan', 'Sage', 'Ash', 'Jules', 'Robin', 'Remy', 'Ari'].map((name) => ({ name, pronouns: 'they/them' })),
+];
+
+/** Family names. None is shared with a main character (src/data/agents.ts; checked in tests). */
+export const PASSERBY_SURNAMES = [
+  'Nguyen', 'Patel', 'Johnson', 'Garcia', 'Kim', 'Thompson', 'Alvarez', 'Chen', 'Williams', 'Mensah', 'Haddad', 'Novak',
+  'Fischer', 'Reyes', 'Sato', 'Murphy', 'Adeyemi', 'Lopez', 'Park', 'Silva', 'Walker', 'Ibrahim', 'Costa', 'Hughes',
+  'Morales', 'Iyer', 'Kowalski', 'Bennett', 'Tran', 'Osei', 'Dubois', 'Romero', 'Shah', 'Lindqvist', 'Bauer', 'Carter',
+  'Yamamoto', 'Ortiz', 'Hassan', 'Price',
 ];
 
 export const PASSERBY_YEARS = ['first-year', 'first-year', 'sophomore', 'junior', 'senior', 'grad student'];
