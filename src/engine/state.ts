@@ -46,6 +46,10 @@ export interface AgentState {
   shared: string[]; giftDay: number; talkedToday: number; met: boolean;
   /** Facts this character heard from others (fact id -> how). Their own facts are not listed. */
   heard: Record<string, Heard>;
+  /** The day this character last walked up to the player to start a conversation (src/engine/approach.ts). */
+  approachDay?: number;
+  /** When the player and this character last talked, in minutes since day 0 (day * 1440 + minute). */
+  lastTalk?: number;
 }
 /** One step of a fact moving between people. 'exposed' means the owner found out the player spread it. */
 export interface Rumor { fact: string; from: string; to: string; day: number; minute: number; kind: 'told' | 'exposed' }
@@ -56,7 +60,11 @@ export type FavorStatus = 'unoffered' | 'pending' | 'accepted' | 'declined' | 'd
 export interface FavorState { status: FavorStatus; until?: number }
 /** What a text is about, so the phone can show the engine's own details and buttons beside the words. */
 export interface TextRef { kind: 'invite' | 'favor'; id: string }
-export interface TextMsg { from: string; day: number; minute: number; body: string; read: boolean; ref?: TextRef }
+/**
+ * A text in the thread with character `from`. `mine` marks one the player sent to them
+ * (src/engine/textchat.ts); everything else was sent by the character.
+ */
+export interface TextMsg { from: string; day: number; minute: number; body: string; read: boolean; ref?: TextRef; mine?: boolean }
 export interface Stamped { day: number; minute: number; text: string }
 export interface Txn { day: number; minute: number; label: string; amount: number }
 export interface TierUsage { calls: number; promptTokens: number; completionTokens: number }
@@ -99,6 +107,8 @@ export interface GameState {
   requests: Record<string, RequestState>;
   /** Offscreen group decisions (src/engine/votes.ts), keyed by vote id. */
   votes: Record<string, VoteState>;
+  /** When a character last walked up to the player, in minutes since day 0 (src/engine/approach.ts). */
+  approachAt?: number;
   /** What the agents did this episode, for export and replay tests (src/engine/session.ts). */
   session: SessionRecord;
   usage: Usage;

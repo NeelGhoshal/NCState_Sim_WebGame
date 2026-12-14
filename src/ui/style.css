@@ -172,3 +172,14 @@ code { font-family: ui-monospace, monospace; background: rgba(255,255,255,0.08);
   .trait .muted { display: none; }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Text threads on the phone */
+.phone .thread-row { cursor: pointer; }
+.phone .thread-row:hover { background: rgba(255,255,255,0.04); }
+.phone .thread li.text { max-width: 85%; border-radius: 12px; background: #1f2129; padding: 6px 10px; margin: 6px 0; list-style: none; }
+.phone .thread li.text.mine { margin-left: auto; background: #3a1e22; }
+.phone .thread { padding-left: 0; }
+.phone .thread .typing { list-style: none; font-style: italic; }
+.phone h3 .back { padding: 0 8px; margin-right: 4px; }
+.phone form.text-send { display: flex; gap: 6px; }
+.phone form.text-send input { flex: 1; min-width: 0; }

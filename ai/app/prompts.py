@@ -1,7 +1,8 @@
 """Prompt builders. Each takes a request snapshot and returns chat messages."""
 from __future__ import annotations
 
-from .models import EpilogueRequest, RecapRequest, ReflectRequest, TextsRequest, TurnRequest, VoteReasonsRequest
+from .models import (EpilogueRequest, RecapRequest, ReflectRequest, TextReplyRequest, TextsRequest, TurnRequest,
+                     VoteReasonsRequest)
 
 
 def fmt_time(minute: int) -> str:
@@ -58,6 +59,12 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
         '"say" is under 60 words, spoken aloud. "replies" are three short, varied things the player might say next, '
         'in first person. "memory" is one short sentence worth remembering about this exchange, or "".',
     ]
+    if req.opening:
+        parts.insert(-2, f"You spotted {p.name} nearby and walked over to start this conversation yourself. Why: {req.opening.about} "
+                         "Open naturally, the way you would walking up to someone; get to your reason quickly but do not "
+                         "recite it. Only take an action if your reason calls for it and it is in the list.")
+        user = f"You walk up to {p.name}. Speak first, as {first}, with the JSON object only."
+        return [{"role": "system", "content": "\n\n".join(x for x in parts if x)}, {"role": "user", "content": user}]
     transcript = "\n".join(f"{p.name if l.who == 'player' else first}: {l.text}" for l in req.history[-12:])
     user = (f"Conversation so far:\n{transcript}\n\n" if transcript else "") + \
         f'{p.name} says: "{req.playerText}"\n\nRespond as {first} with the JSON object only.'
@@ -163,4 +170,28 @@ def vote_reasons_messages(req: VoteReasonsRequest) -> list[dict]:
             "For each voter, write one sentence, in their voice, on why they voted the way they did. Under 20 words. "
             "Do not name an option they did not vote for, do not mention clock times, do not change any vote.\n"
             f'Return {{"reasons": {{{keys}}}}}.'},
+    ]
+
+
+def text_reply_messages(req: TextReplyRequest) -> list[dict]:
+    a, p = req.agent, req.player
+    first = a.name.split(" ")[0]
+    memories = "\n".join(f"- (day {m.day}, {fmt_time(m.minute)}) {m.text}" for m in a.memories[-6:]) or "- Nothing yet."
+    thread = "\n".join(f"{p.name if l.who == 'player' else first}: {l.text}" for l in req.thread[-10:])
+    plans = "\n".join(f"- {x}" for x in req.plans) or "- Nothing arranged today."
+    return [
+        {"role": "system", "content": f"You are {a.name} ({a.pronouns}), a character in a college life game set at {req.university}, "
+            "answering a text message. Stay in character. Never mention being an AI or a game. Reply only with JSON."},
+        {"role": "user", "content": f"Persona: {a.persona}\nTexting style: {a.speech}\n"
+            + (f"Values: {a.values}\n" if a.values else "")
+            + f"Right now: day {req.day}, {fmt_time(req.minute)}" + (f", you are {a.activity}" if a.activity else "") + ".\n"
+            f"Texting with {p.name} ({p.pronouns}). Relationship: {a.rel}/100. Your note on them: {a.note}\n"
+            f"What you remember about {p.name}:\n{memories}\n"
+            f"Plans with {p.name} today (the game's record; do not change them):\n{plans}\n\n"
+            + (f"Earlier in this thread:\n{thread}\n\n" if thread else "")
+            + f'{p.name} just texted: "{req.playerText}"\n\n'
+            "Rules: casual texting, mostly lowercase, under 30 words. You cannot invite them anywhere, ask favors, agree to "
+            "new plans, or promise anything by text; if they ask, say you will talk in person. Mention no clock time that is "
+            "not in the plans above. Fit the relationship: warmer if it is high, cooler or brief if it is low.\n"
+            'Return {"say": string, "relationship_delta": -1, 0 or 1, "memory": "one short sentence worth remembering, or empty"}.'},
     ]

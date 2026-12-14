@@ -155,3 +155,23 @@ export function validateVoteReasons(reasons: unknown, options: { id: string; lab
   }
   return Object.keys(value).length ? { ok: true, value, warnings } : { ok: false, error: 'no usable reasons' };
 }
+
+/**
+ * A character's text answer: the words, a nudge of at most one relationship point, a memory. Rejects
+ * an answer naming a clock time the engine did not give (it could promise a plan that does not
+ * exist). Mirrors validate_text_reply in ai/app/validate.py.
+ */
+export function validateTextReply(reply: unknown, times: number[]): Checked<{ say: string; relationship_delta: number; memory: string }> {
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return { ok: false, error: 'not an object' };
+  const o = reply as Record<string, unknown>;
+  const say = str(o.say, 240).replace(/^["'\s]+|["'\s]+$/g, '');
+  if (!say) return { ok: false, error: 'missing "say"' };
+  const allowed = new Set(times.map((m) => m % 720));
+  if ([...clockTimes(say)].some((m) => !allowed.has(m))) return { ok: false, error: 'mentions a time the game did not give' };
+  const d = Number(o.relationship_delta);
+  return {
+    ok: true,
+    value: { say, relationship_delta: Number.isFinite(d) ? Math.max(-1, Math.min(1, Math.round(d))) : 0, memory: str(o.memory, 200) },
+    warnings: [],
+  };
+}

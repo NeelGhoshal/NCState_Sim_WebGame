@@ -5,6 +5,7 @@ import { tellable, tellFact } from '../engine/rumors';
 import { askRequest, dropOpenRequests, oddsLabel, requestOptions } from '../engine/persuade';
 import { lobby, lobbyable, optionLabel } from '../engine/votes';
 import { applyRecorded } from '../engine/replay';
+import type { Approach } from '../engine/approach';
 import {
   talkCheck, startConversation, spendExchange, respondInvite, doFavor, fmtTime, EXCHANGE_MIN,
 } from '../engine/engine';
@@ -28,16 +29,46 @@ interface Conv {
 
 let conv: Conv | null = null;
 
-export function openDialogue(id: string) {
+/**
+ * Opens a conversation. With `opening`, the character walked up to you (src/engine/approach.ts)
+ * and speaks first: their opening line is a full turn, model-written when the service is up, and
+ * may carry an action the engine allows (an invitation, a favor, news).
+ */
+export function openDialogue(id: string, opening?: Approach) {
   const s = ctx.state!;
   const reason = talkCheck(s, id);
   if (reason) { toast(reason, 'warn'); return; }
   startConversation(s, id);
   const def = AGENT_BY_ID[id];
-  conv = { id, lines: [{ who: 'agent', text: fallbackGreeting(s, id) }], exchange: 0, busy: false, replies: def.replies.slice(), over: false, lastSource: null, telling: false, asking: false };
+  conv = {
+    id, lines: opening ? [] : [{ who: 'agent', text: fallbackGreeting(s, id) }], exchange: 0, busy: false,
+    replies: def.replies.slice(), over: false, lastSource: null, telling: false, asking: false,
+  };
   setModal('dialogue', true);
   render();
   bus.emit('state');
+  if (opening) void speakFirst(conv, opening);
+}
+
+/** The character's opening line when they came over. Costs you no time: they came to you. */
+async function speakFirst(c: Conv, ap: Approach) {
+  const s = ctx.state!;
+  c.busy = true;
+  render();
+  const { turn, source, warnings } = await dialogueTurn(s, c.id, [], '', 0, ap);
+  if (conv !== c) return;
+  if (warnings.length) console.info('[agent] warnings', warnings);
+  c.exchange = 1;
+  c.lastSource = source;
+  const applied = applyRecorded(s, c.id, turn, { source, exchange: 0, warnings });
+  c.lines.push({ who: 'agent', text: turn.say });
+  for (const n of applied.notes) c.lines.push({ who: 'system', text: n });
+  c.replies = turn.replies.length ? turn.replies : AGENT_BY_ID[c.id].replies.slice();
+  c.busy = false;
+  if (applied.end) c.over = true;
+  save();
+  bus.emit('state');
+  render();
 }
 
 export function closeDialogue() {

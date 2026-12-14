@@ -81,6 +81,13 @@ class Line(BaseModel):
     text: str = Field(max_length=700)
 
 
+class Opening(BaseModel):
+    """The character walked up to the player and speaks first. The engine chose who, when and why
+    (src/engine/approach.ts); `about` is its reason, in its own words."""
+    reason: str = Field(max_length=20)  # "reminder" | "missed" | "invite" | "favor" | "news" | "hello"
+    about: str = Field(max_length=400)
+
+
 class TurnRequest(BaseModel):
     university: str
     day: int
@@ -95,6 +102,7 @@ class TurnRequest(BaseModel):
     request: RequestOption | None = None
     history: list[Line] = []
     playerText: str = Field(max_length=300)
+    opening: Opening | None = None
 
 
 class ReflectRequest(BaseModel):
@@ -182,3 +190,27 @@ class VoteReasonsRequest(BaseModel):
     options: list[VoteChoice] = Field(max_length=6)
     result: str = Field(max_length=40)
     voters: list[Voter] = Field(max_length=10)
+
+
+class TextLine(BaseModel):
+    who: str  # "player" | "agent"
+    text: str = Field(max_length=300)
+
+
+class TextReplyAgent(TextAgent):
+    activity: str = Field(default="", max_length=160)  # where they are right now, from their schedule
+    values: str = Field(default="", max_length=400)
+
+
+class TextReplyRequest(BaseModel):
+    """The player texted a character. The model writes the character's answer; the engine decides
+    when it arrives and caps what it can change (src/engine/textchat.ts)."""
+    university: str
+    day: int
+    minute: int
+    player: Person
+    agent: TextReplyAgent
+    thread: list[TextLine] = Field(default=[], max_length=12)
+    playerText: str = Field(max_length=200)
+    plans: list[str] = Field(default=[], max_length=6)  # what is arranged with the player today, from the engine
+    times: list[int] = Field(default=[], max_length=8)   # the only clock times the answer may mention

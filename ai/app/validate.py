@@ -173,3 +173,21 @@ def validate_vote_reasons(raw: str, options: list, voters: list) -> tuple[dict[s
     if not out:
         raise Invalid("no usable reasons")
     return out, warnings
+
+
+def validate_text_reply(raw: str, times: list[int]) -> tuple[dict[str, Any], list[str]]:
+    """A character's text answer: words, a nudge of at most one relationship point, a memory.
+    Rejects an answer that mentions a clock time the engine did not give (it could promise a plan
+    that does not exist). Mirrors validateTextReply in src/agents/schema.ts."""
+    o = extract_json(raw)
+    say = _str(o.get("say"), 240).strip("\"' ")
+    if not say:
+        raise Invalid('missing "say"')
+    allowed = {m % 720 for m in times}
+    if not clock_times(say) <= allowed:
+        raise Invalid("mentions a time the game did not give")
+    return {
+        "say": say,
+        "relationship_delta": _int(o.get("relationship_delta"), -1, 1, 0),
+        "memory": _str(o.get("memory"), 200),
+    }, []

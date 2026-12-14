@@ -397,6 +397,8 @@ export function talkCheck(s: GameState, id: string): string | null {
 
 export function startConversation(s: GameState, id: string) {
   const a = s.agents[id];
+  // For the cooldown on characters coming over to talk (src/engine/approach.ts)
+  a.lastTalk = s.day * 1440 + s.minute;
   if (!a.met) { a.met = true; logEvent(s, `Met ${AGENT_BY_ID[id].name}`); }
   else if (a.talkedToday === 0) logEvent(s, `Talked with ${AGENT_BY_ID[id].name}`);
 }

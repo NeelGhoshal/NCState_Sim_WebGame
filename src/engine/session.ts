@@ -68,7 +68,18 @@ export interface VoteEntry {
   reasons?: Record<string, string>; reasonsSource?: Src;
 }
 
-export type SessionEntry = TurnEntry | ReflectEntry | TextsEntry | VoteEntry;
+/** The player texted a character and they answered (src/engine/textchat.ts). */
+export interface TextReplyEntry {
+  kind: 'textReply'; agent: string; day: number; minute: number; source: Src;
+  playerText: string;
+  /** The validated answer the engine applied (relationship_delta is capped at one point). */
+  reply: { say: string; relationship_delta: number; memory: string };
+  /** The minute the answer arrives on the player's phone. */
+  arrives: number;
+  warnings?: string[];
+}
+
+export type SessionEntry = TurnEntry | ReflectEntry | TextsEntry | VoteEntry | TextReplyEntry;
 
 export interface SessionRecord {
   format: typeof SESSION_FORMAT;
@@ -93,7 +104,7 @@ export function record(session: SessionRecord, e: SessionEntry) {
   }
 }
 
-export interface SessionSummary { turns: number; llm: number; fallback: number; reflections: number; texts: number; votes: number }
+export interface SessionSummary { turns: number; llm: number; fallback: number; reflections: number; texts: number; votes: number; textReplies: number }
 
 export function summarize(session: SessionRecord): SessionSummary {
   const t = session.entries.filter((e): e is TurnEntry => e.kind === 'turn');
@@ -102,5 +113,6 @@ export function summarize(session: SessionRecord): SessionSummary {
     reflections: session.entries.filter((e) => e.kind === 'reflect').length,
     texts: session.entries.filter((e) => e.kind === 'texts').length,
     votes: session.entries.filter((e) => e.kind === 'vote').length,
+    textReplies: session.entries.filter((e) => e.kind === 'textReply').length,
   };
 }

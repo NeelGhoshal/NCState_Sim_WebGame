@@ -13,8 +13,12 @@ import { N } from '../data/names';
 import { type AgentTurn, type Reflection, allowedActions, agentHere, fmtTime, upcoming } from '../engine/engine';
 import type { GameState } from '../engine/state';
 import { post, type CallUsage } from './gateway';
-import { validateTurn, validateTexts, validateVoteReasons, type TextPurpose } from './schema';
-import { fallbackTurn, fallbackReflection, fallbackRecap, fallbackEpilogue } from './fallback';
+import { validateTextReply, validateTurn, validateTexts, validateVoteReasons, type TextPurpose } from './schema';
+import { fallbackOpener, fallbackTextReply, fallbackTurn, fallbackReflection, fallbackRecap, fallbackEpilogue } from './fallback';
+import type { Approach } from '../engine/approach';
+import { receiveReply, textPlans, textTimes, thread as textThread } from '../engine/textchat';
+import { agentWhere } from '../engine/schedule';
+import type { TextMsg } from '../engine/state';
 import { blocked } from './filter';
 
 export type Source = 'llm' | 'fallback';
@@ -50,12 +54,20 @@ function requestForPrompt(s: GameState, id: string) {
   return { id: rid, kind: r.kind, label: r.label, ask: r.ask, canAgree: r.canAgree };
 }
 
-export async function dialogueTurn(s: GameState, id: string, history: Line[], playerText: string, exchange: number): Promise<{ turn: AgentTurn; source: Source; warnings: string[] }> {
+/**
+ * One turn of a conversation. With `opening`, the character walked up to the player and speaks
+ * first (src/engine/approach.ts): there is no player line, and the engine's reason goes to the prompt.
+ */
+export async function dialogueTurn(s: GameState, id: string, history: Line[], playerText: string, exchange: number, opening?: Approach): Promise<{ turn: AgentTurn; source: Source; warnings: string[] }> {
   const def = AGENT_BY_ID[id];
   const a = s.agents[id];
   const allowed = allowedActions(s, id);
-  const fallback = () => { s.usage.fallbacks++; return { turn: fallbackTurn(s, id, allowed, exchange, playerText), source: 'fallback' as Source, warnings: [] }; };
-  if (blocked(playerText)) {
+  const fallback = () => {
+    s.usage.fallbacks++;
+    const turn = opening ? fallbackOpener(s, id, opening, allowed) : fallbackTurn(s, id, allowed, exchange, playerText);
+    return { turn, source: 'fallback' as Source, warnings: [] };
+  };
+  if (!opening && blocked(playerText)) {
     return { turn: { say: "Let's talk about something else.", action: 'none', action_arg: '', relationship_delta: -1, replies: def.replies, memory: '' }, source: 'fallback', warnings: ['player input filtered'] };
   }
   const here = agentHere(s, id);
@@ -67,7 +79,7 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
       id, name: def.name, pronouns: def.pronouns, role: def.role, persona: def.persona, speech: def.speech,
       values: def.values, semesterGoal: def.semesterGoal, goal: a.goal, rel: a.rel, note: a.note,
       activity: here?.activity ?? 'around', minutesLeft: here ? here.endsAt - s.minute : 0,
-      memories: recallMemories(a.memories, `${playerText} ${history.slice(-2).map((l) => l.text).join(' ')}`, s, 8),
+      memories: recallMemories(a.memories, opening ? opening.about : `${playerText} ${history.slice(-2).map((l) => l.text).join(' ')}`, s, 8),
       topics: def.topics,
     },
     allowed,
@@ -83,7 +95,8 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
     }),
     request: requestForPrompt(s, id),
     history: history.slice(-12),
-    playerText,
+    playerText: opening ? '' : playerText,
+    opening: opening ? { reason: opening.reason, about: opening.about } : null,
   });
   if (!r) return fallback();
   // Second guard: the service validated already, but the client never trusts the network.
@@ -218,4 +231,39 @@ export async function voteReasons(s: GameState, voteId: string): Promise<Source>
     s.usage.fallbacks++;
   }
   return ok ? 'llm' : 'fallback';
+}
+
+/**
+ * The player texted a character: asks the model for their answer and hands it to the engine, which
+ * queues it to arrive a few minutes later and applies its capped effect. Scripted answer on any
+ * failure. Call after sendPlayerText has accepted the player's text.
+ */
+export async function textReply(s: GameState, id: string, playerText: string): Promise<{ msg: TextMsg; source: Source }> {
+  const def = AGENT_BY_ID[id];
+  const a = s.agents[id];
+  const times = textTimes(s, id);
+  const where = agentWhere(def, s.day, s.minute);
+  // The thread before the text just sent
+  const earlier = textThread(s, id).slice(0, -1).slice(-10).map((t) => ({ who: t.mine ? 'player' : 'agent', text: t.body }));
+  let reply: { say: string; relationship_delta: number; memory: string } | null = null;
+  let warnings: string[] = [];
+  if (!blocked(playerText)) {
+    const res = await ask<{ reply: unknown; warnings: string[] }>(s, '/api/agent/text_reply', {
+      university: N.university, day: s.day, minute: s.minute, player: player(s),
+      agent: {
+        id, name: def.name, pronouns: def.pronouns, persona: def.persona, speech: def.speech, values: def.values,
+        rel: a.rel, note: a.note, activity: where?.entry.activity ?? '',
+        memories: recallMemories(a.memories, playerText, s, 6),
+      },
+      thread: earlier, playerText, plans: textPlans(s, id), times,
+    });
+    // Second guard: the service checked already, but the client never trusts the network.
+    const checked = res ? validateTextReply(res.reply, times) : null;
+    if (checked?.ok && !blocked(checked.value.say)) { reply = checked.value; warnings = res!.warnings ?? []; }
+  }
+  const source: Source = reply ? 'llm' : 'fallback';
+  if (!reply) { s.usage.fallbacks++; reply = fallbackTextReply(s, id, playerText); }
+  const msg = receiveReply(s, id, playerText, reply);
+  recordEntry(s.session, { kind: 'textReply', agent: id, day: s.day, minute: s.minute, source, playerText, reply: { ...reply }, arrives: msg.minute, ...(warnings.length ? { warnings } : {}) });
+  return { msg, source };
 }

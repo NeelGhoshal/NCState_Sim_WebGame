@@ -1,6 +1,7 @@
 // Scripted behavior used when no model is configured, a call fails, or output is invalid.
 import { AGENT_BY_ID, ALL_INVITES, FACTS, INVITE_OWNER } from '../data/agents';
-import { FAVOR_BY_ID } from '../engine/favors';
+import { FAVOR_BY_ID, favorDeadline } from '../engine/favors';
+import type { Approach } from '../engine/approach';
 import { type AgentTurn, type Allowed, type Reflection, fmtTime } from '../engine/engine';
 import type { GameState } from '../engine/state';
 
@@ -122,4 +123,47 @@ export function fallbackEpilogue(s: GameState): { closing: string; characters: R
     characters[id] = a.rel >= 60 ? `${first} counts you as a friend.` : a.rel >= 45 ? `${first} is still making up their mind about you.` : `${first} has mostly written you off, for now.`;
   }
   return { closing, characters };
+}
+
+/** The scripted opening line when a character walks up to the player (src/engine/approach.ts). */
+export function fallbackOpener(s: GameState, agentId: string, ap: Approach, allowed: Allowed): AgentTurn {
+  const def = AGENT_BY_ID[agentId];
+  const seed = seedOf(s, agentId + ap.reason);
+  const turn: AgentTurn = { say: pick(def.greet, seed), action: 'none', action_arg: '', relationship_delta: 0, replies: def.replies.slice(), memory: '' };
+  const ref = ap.ref ?? '';
+  if (ap.reason === 'invite' && allowed.argsFor.invite?.includes(ref)) {
+    const inv = ALL_INVITES.find((i) => i.id === ref)!;
+    turn.say = `Hey! Got a second? ${inv.label}, ${fmtTime(inv.from)}. You should come.`;
+    turn.action = 'invite'; turn.action_arg = ref;
+    turn.memory = `I went over and invited the player to ${inv.label}.`;
+  } else if (ap.reason === 'favor' && allowed.argsFor.ask_favor?.includes(ref)) {
+    turn.say = FAVOR_BY_ID[ref].line;
+    turn.action = 'ask_favor'; turn.action_arg = ref;
+  } else if (ap.reason === 'reminder' && FAVOR_BY_ID[ref]) {
+    const f = FAVOR_BY_ID[ref];
+    turn.say = `Hey, just checking. ${f.label}, by ${fmtTime(favorDeadline(s, f))}. Still on?`;
+    turn.replies = ['On it.', 'Sorry, I forgot. Still today.', 'Can I have a bit more time?'];
+  } else if (ap.reason === 'missed') {
+    const inv = ALL_INVITES.find((i) => i.id === ref);
+    turn.say = inv ? `Hey. You never made it to ${inv.label}. Everything okay?` : 'Hey. Where were you?';
+    turn.replies = ['Sorry, I lost track of time.', 'Something came up. My bad.', 'I just forgot, honestly.'];
+  } else if (ap.reason === 'news' && allowed.argsFor.share_info?.includes(ref)) {
+    turn.say = `Oh, hey, I have to tell you: ${FACTS[ref].text}`;
+    turn.action = 'share_info'; turn.action_arg = ref;
+  } else {
+    turn.say = `${pick(def.greet, seed)} ${pick(def.lines, seed + 1)}`;
+  }
+  return turn;
+}
+
+/** Scripted answers to a text, when no model answer is available. Short and in each character's voice. */
+const TEXT_REPLIES: Record<string, string[]> = {
+  maya: ['okay but I am mid-chapter. talk later?', 'lol. noted', 'yes. also did you eat today', 'ha. see you at home'],
+  jordan: ['YES. love that', 'okay picture this: I answer properly later. swamped rn', 'ha! noted', 'come find me, easier in person'],
+  dev: ['Busy. Later.', 'Noted.', 'If this is about the quiz, study.', 'Hm. Fine.'],
+};
+
+export function fallbackTextReply(s: GameState, agentId: string, playerText: string): { say: string; relationship_delta: number; memory: string } {
+  const lines = TEXT_REPLIES[agentId] ?? ['ha, got it', 'talk later!', 'sounds good'];
+  return { say: pick(lines, seedOf(s, agentId + playerText)), relationship_delta: 0, memory: `The player texted me: "${playerText.slice(0, 80)}"` };
 }

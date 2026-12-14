@@ -231,3 +231,76 @@ def test_vote_reasons_fall_back():
     assert client_with('{"reasons": {"jordan": "kys"}}').post("/api/agent/vote_reasons", json=VOTE_REQ).json()["ok"] is False
     too_many = {**VOTE_REQ, "voters": VOTE_REQ["voters"] * 4}
     assert client_with("{}").post("/api/agent/vote_reasons", json=too_many).status_code == 422
+
+
+# ------------------------------------------------------------------ characters who come over, and text replies
+
+def test_opening_turn_prompts_character_to_speak_first():
+    seen = {}
+
+    async def chat(messages, tier, max_tokens=500, temperature=0.8):
+        seen["messages"] = messages
+        return ChatResult('{"say":"Hey! Got a sec?","action":"invite","action_arg":"jordan_meeting","relationship_delta":1}', "fake", 100, 20)
+
+    c = TestClient(create_app(chat=chat, provider_info=INFO))
+    req = {**TURN_REQ, "playerText": "", "allowed": {"actions": ["none", "invite"], "argsFor": {"invite": ["jordan_meeting"]}},
+           "invites": [{"id": "jordan_meeting", "label": "Interest meeting", "day": 1, "start": 1080}],
+           "opening": {"reason": "invite", "about": "You want to invite the player to the interest meeting."}}
+    r = c.post("/api/agent/turn", json=req).json()
+    assert r["ok"] and r["turn"]["action"] == "invite"
+    system, user = seen["messages"][0]["content"], seen["messages"][1]["content"]
+    assert "walked over to start this conversation" in system and "interest meeting" in system
+    assert "Speak first" in user and "says:" not in user
+
+
+def test_opening_is_optional_and_checked():
+    r = client_with('{"say":"hi"}').post("/api/agent/turn", json={**TURN_REQ, "opening": {"reason": "x" * 30, "about": "a"}})
+    assert r.status_code == 422
+
+
+TEXT_REPLY_REQ = {
+    "university": "Test U", "day": 2, "minute": 700, "player": {"name": "Alex", "pronouns": "they/them"},
+    "agent": {"id": "maya", "name": "Maya Okafor", "pronouns": "she/her", "persona": "p", "speech": "s", "rel": 55, "note": "n",
+              "memories": [{"day": 1, "minute": 600, "text": "The player brought me a notebook.", "importance": 6}],
+              "activity": "eating lunch", "values": "v"},
+    "thread": [{"who": "agent", "text": "dinner tonight? 6pm"}],
+    "playerText": "yes! see you then",
+    "plans": ["Dinner at Tuffy's: invited for 6:00 PM, the player's answer: accepted"],
+    "times": [1080, 1140],
+}
+
+
+def test_text_reply_ok_and_clamped():
+    seen = {}
+
+    async def chat(messages, tier, max_tokens=500, temperature=0.8):
+        seen["messages"] = messages
+        return ChatResult('{"say":"yay. 6 sharp, don\'t be late","relationship_delta":5,"memory":"They said yes to dinner."}', "fake", 80, 15)
+
+    r = TestClient(create_app(chat=chat, provider_info=INFO)).post("/api/agent/text_reply", json=TEXT_REPLY_REQ).json()
+    assert r["ok"] and r["reply"]["relationship_delta"] == 1 and r["reply"]["memory"]
+    assert r["usage"]["tier"] == "small"
+    prompt = seen["messages"][1]["content"]
+    assert "notebook" in prompt and "yes! see you then" in prompt and "Tuffy's" in prompt
+
+
+def test_text_reply_rejects_invented_times_and_bad_output():
+    c = client_with('{"say":"come over at 9pm"}')
+    assert c.post("/api/agent/text_reply", json=TEXT_REPLY_REQ).json()["ok"] is False
+    assert client_with("lol ok").post("/api/agent/text_reply", json=TEXT_REPLY_REQ).json()["ok"] is False
+    assert client_with(None).post("/api/agent/text_reply", json=TEXT_REPLY_REQ).json()["ok"] is False
+
+
+def test_text_reply_filters_player_input():
+    r = client_with('{"say":"x"}').post("/api/agent/text_reply", json={**TEXT_REPLY_REQ, "playerText": "kys"}).json()
+    assert r["ok"] and r.get("filtered")
+
+
+def test_validate_text_reply():
+    from app.validate import validate_text_reply
+    v, _ = validate_text_reply('{"say":"see you at 6","relationship_delta":-4}', [1080])
+    assert v["say"] == "see you at 6" and v["relationship_delta"] == -1
+    with pytest.raises(Invalid):
+        validate_text_reply('{"say":"see you at 7:30"}', [1080])
+    with pytest.raises(Invalid):
+        validate_text_reply('{"say":""}', [])

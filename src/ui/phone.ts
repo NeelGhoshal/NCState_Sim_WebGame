@@ -6,15 +6,22 @@ import { FAVOR_BY_ID, favorDeadline, openFavors, respondFavor } from '../engine/
 import { summarize } from '../engine/session';
 import { VOTE_BY_ID, castVote, isMember, optionLabel, voteOpen, voterName } from '../engine/votes';
 import { VOTES } from '../data/votes';
-import { voteReasons } from '../agents/runtime';
+import { textReply, voteReasons } from '../agents/runtime';
+import { TEXTING, sendPlayerText, sentToday, textBlocker, thread } from '../engine/textchat';
 import { MAPS } from '../maps/index';
 import { llmStatus } from '../agents/gateway';
-import { el, esc, root, setModal } from './dom';
+import { el, esc, root, setModal, toast } from './dom';
 import { handleEvents } from './actions';
 
 type Tab = 'today' | 'texts' | 'feed' | 'bank' | 'bucket' | 'notes' | 'system';
 let tab: Tab = 'today';
 let open = false;
+/** The conversation open in the Texts tab, or null for the list of people. */
+let threadWith: string | null = null;
+/** Characters whose answer the model is still writing. */
+const writing = new Set<string>();
+/** Answers queued for later; a toast shows when each one arrives. */
+let pendingReplies: TextMsg[] = [];
 
 export function togglePhone() { if (open) closePhone(); else openPhone(); }
 
@@ -35,11 +42,6 @@ export function closePhone() {
 
 export function unreadCount() {
   return ctx.state ? ctx.state.texts.filter((t) => !t.read && (t.day < ctx.state!.day || (t.day === ctx.state!.day && t.minute <= ctx.state!.minute))).length : 0;
-}
-
-function visibleTexts() {
-  const s = ctx.state!;
-  return s.texts.filter((t) => t.day < s.day || (t.day === s.day && t.minute <= s.minute));
 }
 
 function skip(minutes: number) {
@@ -103,14 +105,8 @@ function body(): string {
       }).join('');
       return `<h3>Schedule · Day ${s.day}</h3><ul>${ups}</ul>${owed ? `<h3>Favors</h3><ul>${owed}</ul>` : ''}${votesHtml(s)}<h3>People you know</h3><ul>${people}</ul>`;
     }
-    case 'texts': {
-      const texts = visibleTexts();
-      texts.forEach((t) => (t.read = true));
-      const list = texts.slice().reverse().map((t) =>
-        `<li class="text"><b>${esc(AGENT_BY_ID[t.from].name)}</b> <span class="muted">day ${t.day}, ${fmtTime(t.minute)}</span><br>${esc(t.body)}${textDetails(t)}</li>`,
-      ).join('');
-      return `<h3>Texts</h3><ul>${list || '<li class="muted">No texts yet.</li>'}</ul>`;
-    }
+    case 'texts':
+      return threadWith ? threadHtml(s, threadWith) : threadsHtml(s);
     case 'feed': {
       const list = s.feed.slice(-30).reverse().map((f) => `<li><span class="muted">day ${f.day}, ${fmtTime(f.minute)}</span><br>${esc(f.text)}</li>`).join('');
       return `<h3>Feed</h3><p class="muted">What people posted while you were busy.</p><ul>${list || '<li class="muted">Quiet so far.</li>'}</ul>`;
@@ -170,9 +166,84 @@ function render() {
     castVote(s, b.dataset.vote!, b.dataset.opt!); save(); render(); bus.emit('state');
   }));
   panel.querySelector<HTMLButtonElement>('[data-export]')?.addEventListener('click', () => exportSession(s));
+  panel.querySelectorAll<HTMLElement>('[data-thread]').forEach((b) => (b.onclick = () => { threadWith = b.dataset.thread!; render(); bus.emit('state'); }));
+  panel.querySelector<HTMLButtonElement>('[data-threads]')?.addEventListener('click', () => { threadWith = null; render(); });
+  const form = panel.querySelector<HTMLFormElement>('form.text-send');
+  if (form) {
+    const input = form.querySelector('input')!;
+    form.onsubmit = (e) => { e.preventDefault(); void sendTo(form.dataset.to!, input.value); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhone(); e.stopPropagation(); });
+  }
   panel.querySelector<HTMLButtonElement>('.x')!.onclick = closePhone;
   root().appendChild(panel);
+  const conv = panel.querySelector('.thread');
+  if (conv) conv.scrollTop = conv.scrollHeight;
+  if (form && !form.querySelector('input')!.disabled) setTimeout(() => form.querySelector('input')?.focus(), 50);
 }
+
+/** People you can text, with the last message in each thread. */
+function threadsHtml(s: GameState): string {
+  const people = AGENTS.filter((a) => s.agents[a.id].met || s.texts.some((t) => t.from === a.id && visibleTo(s, t)));
+  const rows = people.map((a) => {
+    const msgs = thread(s, a.id);
+    const last = msgs[msgs.length - 1];
+    const unread = msgs.filter((t) => !t.read).length;
+    const preview = last ? `${last.mine ? 'You: ' : ''}${last.body}` : 'No texts yet. Say hi.';
+    return { a, last, html: `<li class="text thread-row" data-thread="${a.id}"><b>${esc(a.name)}</b>${unread ? ` <span class="badge">${unread}</span>` : ''}
+      <span class="muted">${last ? `day ${last.day}, ${fmtTime(last.minute)}` : ''}</span><br><span class="${last ? '' : 'muted'}">${esc(preview.slice(0, 80))}</span></li>` };
+  }).sort((p, q) => (q.last ? q.last.day * 1440 + q.last.minute : -1) - (p.last ? p.last.day * 1440 + p.last.minute : -1));
+  return `<h3>Texts</h3><ul>${rows.map((r) => r.html).join('') || '<li class="muted">No texts yet. Meet people to get their numbers.</li>'}</ul>`;
+}
+
+const visibleTo = (s: GameState, t: TextMsg) => t.day < s.day || (t.day === s.day && t.minute <= s.minute);
+
+/** One conversation, and a box to text back. The engine limits how often; the model writes their answer. */
+function threadHtml(s: GameState, id: string): string {
+  const def = AGENT_BY_ID[id];
+  const first = def.name.split(' ')[0];
+  const msgs = thread(s, id);
+  msgs.forEach((t) => (t.read = true));
+  const lines = msgs.map((t) => `<li class="text ${t.mine ? 'mine' : ''}"><span class="muted">${t.mine ? 'You' : esc(first)} · day ${t.day}, ${fmtTime(t.minute)}</span><br>${esc(t.body)}${t.mine ? '' : textDetails(t)}</li>`).join('');
+  const all = s.texts.filter((t) => t.from === id);
+  const lastMine = all.length && all[all.length - 1].mine;
+  const status = writing.has(id) ? `<li class="muted typing">${esc(first)} is typing…</li>` : lastMine ? '<li class="muted">Delivered</li>' : '';
+  const why = writing.has(id) ? `Wait for ${first} to answer.` : textBlocker(s, id);
+  const left = TEXTING.perDay - sentToday(s, id);
+  return `<h3><button class="back" data-threads aria-label="All texts">‹</button> ${esc(def.name)}</h3>
+    <ul class="thread">${lines || '<li class="muted">No texts yet.</li>'}${status}</ul>
+    <form class="text-send" data-to="${id}"><input maxlength="${TEXTING.maxLength}" placeholder="${esc(why ?? `Text ${first}…`)}" ${why ? 'disabled' : ''}/>
+    <button ${why ? 'disabled' : ''}>Send</button></form>
+    <p class="muted">${why ? esc(why) : `${left} text${left === 1 ? '' : 's'} left today · ${TEXTING.cost} min each. Texts are words only: make plans in person.`}</p>`;
+}
+
+/** Sends the player's text, then has the model write the answer, which arrives a few minutes later. */
+async function sendTo(id: string, body: string) {
+  const s = ctx.state!;
+  if (writing.has(id)) return;
+  const r = sendPlayerText(s, id, body);
+  if (!r.ok) { toast(r.msg, 'warn'); return; }
+  handleEvents(r.events);
+  writing.add(id);
+  save(); render(); bus.emit('state');
+  const { msg } = await textReply(s, id, body.trim());
+  writing.delete(id);
+  if (ctx.state !== s) return;
+  pendingReplies.push(msg);
+  save();
+  if (open) render();
+  bus.emit('state');
+}
+
+// Answers arrive on their own time: tell the player when one lands
+bus.on('state', () => {
+  const s = ctx.state;
+  if (!s || !pendingReplies.length) return;
+  const arrived = pendingReplies.filter((t) => visibleTo(s, t));
+  if (!arrived.length) return;
+  pendingReplies = pendingReplies.filter((t) => !arrived.includes(t));
+  for (const t of arrived) if (!(open && tab === 'texts' && threadWith === t.from)) toast(`💬 ${AGENT_BY_ID[t.from].name.split(' ')[0]}: ${t.body}`, 'text');
+  if (open) render();
+});
 
 bus.on('phone', () => { if (!ctx.modal || open) togglePhone(); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) closePhone(); });
@@ -213,7 +284,7 @@ function votesHtml(s: GameState): string {
 function sessionHtml(s: GameState): string {
   const n = summarize(s.session);
   return `<h3>Session record</h3><p class="muted">Every character turn, reflection, text draft and vote this episode, for replay tests (<code>tests/sessions/</code>).</p>
-    <ul><li>Dialogue turns: ${n.turns} (${n.llm} model, ${n.fallback} scripted)</li><li>Reflections: ${n.reflections} · text drafts: ${n.texts} · votes: ${n.votes}</li>
+    <ul><li>Dialogue turns: ${n.turns} (${n.llm} model, ${n.fallback} scripted)</li><li>Reflections: ${n.reflections} · text drafts: ${n.texts} · text replies: ${n.textReplies} · votes: ${n.votes}</li>
     ${s.session.dropped ? `<li class="muted">${s.session.dropped} oldest entries dropped to save space</li>` : ''}</ul>
     <button data-export>Export session (JSON)</button>`;
 }

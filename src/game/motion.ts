@@ -54,6 +54,93 @@ export function moveBody(map: GameMap, b: Body, dx: number, dy: number, r = BODY
   return Math.hypot(b.x - x0, b.y - y0);
 }
 
+// ---------------------------------------------------------------- footpath assist
+
+/**
+ * Keys give eight directions, but campus footpaths and streets run at any angle, and on the tile
+ * map a diagonal path is a staircase. Holding the nearest key used to walk you off the path and
+ * onto the lawn (or the road), so following a path meant zigzagging. The assist fixes that: when
+ * your input points roughly along a nearby footpath or street, you walk along its line instead.
+ * On footpaths you are also drawn gently back to the middle; along streets only the direction is
+ * matched, so you keep to whichever side you are on and are never pulled into traffic.
+ */
+interface Seg { ax: number; ay: number; tx: number; ty: number; len: number; reach: number; path: boolean }
+
+/** Kinds of line the assist follows, and how far to either side of the line it reaches (tiles). */
+const FOLLOW: Record<string, { reach: number; path: boolean }> = {
+  path: { reach: 1.4, path: true }, steps: { reach: 1.4, path: true },
+  primary: { reach: 4, path: false }, secondary: { reach: 3.6, path: false }, tertiary: { reach: 3.2, path: false },
+  residential: { reach: 3.1, path: false }, service: { reach: 2.4, path: false },
+};
+/** Input within this angle of a line's direction follows it (a little over 22.5°, so of the eight
+ *  key directions the one or two nearest a path's heading follow it, and the others leave it). */
+const ALIGN = Math.cos((40 * Math.PI) / 180);
+const SEG_CELL = 8;
+const segGrids = new WeakMap<GameMap, Map<number, Seg[]>>();
+
+function segmentsOf(map: GameMap): Map<number, Seg[]> {
+  let grid = segGrids.get(map);
+  if (grid) return grid;
+  grid = new Map();
+  for (const l of map.vectors?.lines ?? []) {
+    const f = FOLLOW[l.k];
+    if (!f || l.tunnel) continue;
+    for (let i = 0; i + 3 < l.p.length; i += 2) {
+      const ax = l.p[i], ay = l.p[i + 1], bx = l.p[i + 2], by = l.p[i + 3], len = Math.hypot(bx - ax, by - ay);
+      if (len < 1e-3) continue;
+      const s: Seg = { ax, ay, tx: (bx - ax) / len, ty: (by - ay) / len, len, reach: f.reach, path: f.path };
+      // File the segment under every cell its reach touches
+      const x0 = Math.floor((Math.min(ax, bx) - f.reach) / SEG_CELL), x1 = Math.floor((Math.max(ax, bx) + f.reach) / SEG_CELL);
+      const y0 = Math.floor((Math.min(ay, by) - f.reach) / SEG_CELL), y1 = Math.floor((Math.max(ay, by) + f.reach) / SEG_CELL);
+      for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
+        const k = cy * 4096 + cx;
+        if (!grid.has(k)) grid.set(k, []);
+        grid.get(k)!.push(s);
+      }
+    }
+  }
+  segGrids.set(map, grid);
+  return grid;
+}
+
+/**
+ * The direction to walk for an input direction (vx, vy), a unit vector, at `pos`. Returns the input
+ * unchanged away from paths and streets, or when it does not point along one. `prev` is the
+ * direction walked last frame: at a junction the line you are already on wins, so a crossing path
+ * that happens to suit the key better does not pull you off yours.
+ */
+export function footpathAssist(map: GameMap, pos: Body, vx: number, vy: number, prev?: { vx: number; vy: number }): { vx: number; vy: number } {
+  if (!map.vectors || (!vx && !vy)) return { vx, vy };
+  const cell = segmentsOf(map).get(Math.floor(pos.y / SEG_CELL) * 4096 + Math.floor(pos.x / SEG_CELL));
+  if (!cell) return { vx, vy };
+  let best: { s: Seg; dot: number; off: number; score: number } | null = null;
+  for (const s of cell) {
+    // Distance from the segment, and which side of it
+    const u = (pos.x - s.ax) * s.tx + (pos.y - s.ay) * s.ty;
+    if (u < -0.5 || u > s.len + 0.5) continue;
+    const off = (pos.x - s.ax) * -s.ty + (pos.y - s.ay) * s.tx;
+    if (Math.abs(off) > s.reach) continue;
+    const dot = vx * s.tx + vy * s.ty;
+    if (Math.abs(dot) < ALIGN) continue;
+    // Footpaths win over streets; then the line you are on; then the best-aligned, then the nearest
+    const keep = prev ? Math.abs(prev.vx * s.tx + prev.vy * s.ty) : 0;
+    const score = (s.path ? 4 : 0) + keep * keep * 3 + Math.abs(dot) - Math.abs(off) * 0.3;
+    if (!best || score > best.score) best = { s, dot, off, score };
+  }
+  if (!best) return { vx, vy };
+  const { s, dot, off } = best;
+  const dir = Math.sign(dot);
+  let nx = s.tx * dir, ny = s.ty * dir;
+  if (s.path) {
+    // Ease back toward the middle of the path: strongest when off to the side, none on the line
+    const pull = Math.max(-0.45, Math.min(0.45, -off * 0.6));
+    nx += -s.ty * pull; ny += s.tx * pull;
+    const l = Math.hypot(nx, ny);
+    nx /= l; ny /= l;
+  }
+  return { vx: nx, vy: ny };
+}
+
 // ---------------------------------------------------------------- the car
 
 export interface CarBody { x: number; y: number; angle: number; v: number; steer: number }

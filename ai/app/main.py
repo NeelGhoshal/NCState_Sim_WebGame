@@ -15,12 +15,13 @@ from . import prompts
 from .config import load_env, pick_provider
 from .content_filter import blocked
 from .gateway import Chat, Gateway, Tier, Usage
-from .models import EpilogueRequest, RecapRequest, ReflectRequest, TextsRequest, TurnRequest, VoteReasonsRequest
+from .models import (EpilogueRequest, RecapRequest, ReflectRequest, TextReplyRequest, TextsRequest, TurnRequest,
+                     VoteReasonsRequest)
 from .rag import Retriever, prompt_lines
 from .rag.ingest import daily_is_fresh, run_daily
 from .rag.retrieve import when
-from .validate import (Invalid, validate_epilogue, validate_recap, validate_reflection, validate_texts, validate_turn,
-                       validate_vote_reasons)
+from .validate import (Invalid, validate_epilogue, validate_recap, validate_reflection, validate_text_reply,
+                       validate_texts, validate_turn, validate_vote_reasons)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("ai")
@@ -109,7 +110,8 @@ def create_app(chat: Chat | None = None, provider_info: dict | None = None,
                 "relationship_delta": -1, "replies": [], "memory": ""}, "warnings": ["player input filtered"], "usage": Usage().as_dict()}
         a = req.agent
         recent = " ".join(l.text for l in req.history[-2:])
-        hits = rag.search(a.id, a.topics, f"{req.playerText} {recent}", places=a.activity)
+        query = req.opening.about if req.opening else f"{req.playerText} {recent}"
+        hits = rag.search(a.id, a.topics, query, places=a.activity)
         happenings, background = prompt_lines(hits)
         raw, usage = await run(prompts.turn_messages(req, happenings, background), "small", 450)
         if raw is None:
@@ -122,6 +124,24 @@ def create_app(chat: Chat | None = None, provider_info: dict | None = None,
             return failed("model output filtered", usage)
         return {"ok": True, "turn": asdict(t), "warnings": warnings, "usage": usage.as_dict(),
                 "sources": [{"title": h.card.title, "source": h.card.source, "url": h.card.url} for h in hits]}
+
+    @app.post("/api/agent/text_reply")
+    async def text_reply(req: TextReplyRequest) -> dict:
+        """A character's answer to the player's text. Words only, plus a capped nudge the engine
+        applies; the engine decides when it arrives."""
+        if blocked(req.playerText):
+            return {"ok": True, "filtered": True, "reply": {"say": "let's talk about something else", "relationship_delta": -1,
+                    "memory": ""}, "warnings": ["player input filtered"], "usage": Usage().as_dict()}
+        raw, usage = await run(prompts.text_reply_messages(req), "small", 250)
+        if raw is None:
+            return failed("no model output", usage)
+        try:
+            reply, warnings = validate_text_reply(raw, req.times)
+        except Invalid as e:
+            return failed(f"invalid text reply: {e}", usage)
+        if blocked(reply["say"]):
+            return failed("model output filtered", usage)
+        return {"ok": True, "reply": reply, "warnings": warnings, "usage": usage.as_dict()}
 
     @app.post("/api/agent/reflect")
     async def reflect(req: ReflectRequest) -> dict:

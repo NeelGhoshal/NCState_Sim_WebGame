@@ -3,6 +3,7 @@ import './ui/style.css';
 import { WorldScene } from './game/scene';
 import { refreshStatus } from './agents/gateway';
 import { mountHud } from './ui/hud';
+import './ui/approach';
 import { showTitle } from './ui/screens';
 import { ctx, bus } from './core';
 

@@ -7,7 +7,7 @@ import {
 } from '../engine/engine';
 import { findPath, findRoute, smoothRoute, walkCost } from '../engine/grid';
 import type { GameState } from '../engine/state';
-import { moveBody, stepCar, drivable, canPark, spotUnder, spotsNear, carPoints, type CarBody } from './motion';
+import { moveBody, footpathAssist, stepCar, drivable, canPark, spotUnder, spotsNear, carPoints, type CarBody } from './motion';
 import { Autopilot, planDrive } from './autopilot';
 import { openObjectives, type Objective } from '../ui/objectives';
 import { type GameMap, type ParkingSpot, type Pt, isSolid } from '../engine/types';
@@ -92,6 +92,8 @@ export class WorldScene extends Phaser.Scene {
   private routeTimer = 0;
   private lastChip: string | null = null;
   private stuck = 0;
+  /** The direction walked last frame by key, so the footpath assist keeps to the path you are on. */
+  private walkDir: { vx: number; vy: number } | undefined;
   /** Your car while you drive it; null on foot. */
   private driving: CarBody | null = null;
   private carImg: Phaser.GameObjects.Image | null = null;
@@ -472,6 +474,7 @@ export class WorldScene extends Phaser.Scene {
     after(r);
     if (!r.ok) return;
     this.riding = v;
+    bus.emit('riding', true);
     if (this.route) { this.route.auto = false; this.routeChanged(); }
     this.player.img.setVisible(false);
   }
@@ -480,6 +483,7 @@ export class WorldScene extends Phaser.Scene {
     const s = ctx.state!;
     const r = leaveBus(s, stop);
     this.riding = null;
+    bus.emit('riding', false);
     this.placePlayer(s.x, s.y);
     this.player.img.setVisible(true);
     if (this.objective) this.replan();
@@ -515,7 +519,8 @@ export class WorldScene extends Phaser.Scene {
     let vx = 0, vy = 0;
     if (key.x || key.y) {
       const l = Math.hypot(key.x, key.y);
-      vx = key.x / l; vy = key.y / l;
+      // Along a footpath or street at an angle the keys cannot point: follow its line
+      ({ vx, vy } = footpathAssist(this.map, this.pos, key.x / l, key.y / l, this.walkDir));
       if (this.route?.auto) { this.route.auto = false; this.routeChanged(); }
     } else if (this.route?.auto && !ctx.modal) {
       const pts = this.route.pts;
@@ -527,6 +532,7 @@ export class WorldScene extends Phaser.Scene {
     }
     const want = p.speed * dt;
     const moved = vx || vy ? moveBody(this.map, this.pos, vx * want, vy * want) : 0;
+    this.walkDir = key.x || key.y ? { vx, vy } : undefined;
 
     if (this.route) {
       // Walking by hand: the line shortens as you pass its waypoints
