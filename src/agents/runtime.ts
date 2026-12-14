@@ -13,7 +13,9 @@ import { N } from '../data/names';
 import { type AgentTurn, type Reflection, allowedActions, agentHere, fmtTime, upcoming } from '../engine/engine';
 import type { GameState } from '../engine/state';
 import { post, type CallUsage } from './gateway';
-import { validatePasserby, validateTextReply, validateTurn, validateTexts, validateVoteReasons, type TextPurpose } from './schema';
+import { clockTimes, groundTurn, topUpReplies, validatePasserby, validateTextReply, validateTurn, validateTexts, validateVoteReasons, type Grounding, type TextPurpose } from './schema';
+import { CLASSES, DAY_NAMES } from '../data/classes';
+import { INVITE_OWNER } from '../data/agents';
 import { fallbackOpener, fallbackPasserby, fallbackTextReply, fallbackTurn, fallbackReflection, fallbackRecap, fallbackEpilogue } from './fallback';
 import type { Passerby } from '../engine/passerby';
 import { zoneAt } from '../engine/types';
@@ -66,10 +68,14 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
   const def = AGENT_BY_ID[id];
   const a = s.agents[id];
   const allowed = allowedActions(s, id);
+  // What the player has said in this conversation: reply chips never repeat it
+  const said = [playerText, ...history.filter((l) => l.who === 'player').map((l) => l.text)].filter(Boolean);
+  const norm = (x: string) => x.toLowerCase().replace(/\W+/g, ' ').trim();
+  const saidBefore = (r: string) => said.some((x) => norm(x) === norm(r));
   const fallback = () => {
     s.usage.fallbacks++;
     const turn = opening ? fallbackOpener(s, id, opening, allowed) : fallbackTurn(s, id, allowed, exchange, playerText);
-    turn.replies = safeReplies(s, id, turn.replies);
+    turn.replies = topUpReplies(safeReplies(s, id, turn.replies).filter((r) => !saidBefore(r)), turn.say, said);
     return { turn, source: 'fallback' as Source, warnings: [] };
   };
   if (!opening && blocked(playerText)) {
@@ -103,6 +109,8 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
       return { id: oid, label: o.label, minutes: travelMinutes(s, o) + o.minutes };
     }),
     request: requestForPrompt(s, id),
+    context: turnContext(s, id),
+    courses: CLASSES.map((c) => c.code),
     history: history.slice(-12),
     playerText: opening ? '' : playerText,
     opening: opening ? { reason: opening.reason, about: opening.about } : null,
@@ -111,9 +119,75 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
   // Second guard: the service validated already, but the client never trusts the network.
   const checked = validateTurn(JSON.stringify(r.turn), allowed);
   if (!checked.ok) return fallback();
-  if (!checked.value.replies.length) checked.value.replies = def.replies.slice();
-  checked.value.replies = safeReplies(s, id, checked.value.replies);
-  return { turn: checked.value, source: 'llm', warnings: [...r.warnings, ...checked.warnings] };
+  const grounded = groundTurn(checked.value, grounding(s, id, allowed, history, playerText));
+  if (!grounded.ok) return fallback();
+  const turn = grounded.value;
+  turn.replies = topUpReplies(safeReplies(s, id, turn.replies), turn.say, said);
+  return { turn, source: 'llm', warnings: [...r.warnings, ...checked.warnings, ...grounded.warnings] };
+}
+
+/**
+ * True facts for this turn, from the engine: the day, time and place; the player's classes and
+ * tests; plans with this character; where the character goes next. The prompt tells the character
+ * to use these and invent nothing else, and groundTurn rejects a line naming any other clock time.
+ */
+export function turnContext(s: GameState, id: string): string[] {
+  const def = AGENT_BY_ID[id];
+  const out: string[] = [];
+  const here = MAPS[s.mapId];
+  out.push(`It is ${DAY_NAMES[s.day] ?? `day ${s.day}`} (day ${s.day} of 3), ${fmtTime(s.minute)}, at ${here.name}.`);
+  const st = s.setup;
+  out.push(`The player, ${st.name}, is a first-year${st.major ? ` studying ${st.major}` : ''}${st.college ? ` in the ${st.college}` : ''}${st.housing ? `, living in ${st.housing}` : ''}. Their only classes are the ones listed here.`);
+  // The player's classes (the character may know them if they share a class or ask)
+  for (const c of CLASSES) {
+    const days = c.days.map((d) => DAY_NAMES[d]?.slice(0, 3) ?? d).join('/');
+    const test = c.test ? `; ${c.test.label} on ${DAY_NAMES[c.test.day] ?? `day ${c.test.day}`} (day ${c.test.day}), in class` : '';
+    const done = s.classAttended[`${c.id}:${s.day}`] ? ' (the player went today)' : '';
+    out.push(`The player's class ${c.code} ${c.title}: ${days} ${fmtTime(c.from)} to ${fmtTime(c.to)} in ${c.building}${test}${done}.`);
+  }
+  // Plans with this character
+  for (const inv of ALL_INVITES) {
+    if (INVITE_OWNER[inv.id] !== id) continue;
+    const st = s.invites[inv.id].status;
+    if (st === 'accepted' || st === 'pending') out.push(`Plan with the player (${st === 'accepted' ? 'they said yes' : 'not answered yet'}): ${inv.label}, ${DAY_NAMES[inv.day] ?? `day ${inv.day}`} at ${fmtTime(inv.from)}.`);
+  }
+  // Invitations this character could extend right now, with their real day and time
+  for (const iid of allowedActions(s, id).argsFor.invite ?? []) {
+    const inv = ALL_INVITES.find((i) => i.id === iid)!;
+    out.push(`An invitation you may offer: ${inv.label}, ${DAY_NAMES[inv.day] ?? `day ${inv.day}`} (day ${inv.day}) at ${fmtTime(inv.from)}.`);
+  }
+  // Where the character is headed next
+  const now = agentWhere(def, s.day, s.minute);
+  if (now) {
+    const next = agentWhere(def, s.day, now.endsAt);
+    out.push(next ? `At ${fmtTime(now.endsAt)} you will be ${next.entry.activity}.` : `You leave at ${fmtTime(now.endsAt)}.`);
+  }
+  if (s.energy < 30) out.push('The player looks tired.');
+  if (s.hunger > 70) out.push('The player looks hungry.');
+  return out.slice(0, 14);
+}
+
+/** What the turn is checked against: the offers' wording, the times it may name, what the player said. */
+function grounding(s: GameState, id: string, allowed: ReturnType<typeof allowedActions>, history: Line[], playerText: string): Grounding {
+  const def = AGENT_BY_ID[id];
+  const labels: Grounding['labels'] = {
+    invite: Object.fromEntries((allowed.argsFor.invite ?? []).map((iid) => [iid, ALL_INVITES.find((i) => i.id === iid)!.label])),
+    share_info: Object.fromEntries((allowed.argsFor.share_info ?? []).map((fid) => [fid, factForPrompt(s, id, fid)])),
+    ask_favor: Object.fromEntries((allowed.argsFor.ask_favor ?? []).map((fid) => [fid, `${FAVOR_BY_ID[fid].label} ${FAVOR_BY_ID[fid].ask}`])),
+    go_together: Object.fromEntries((allowed.argsFor.go_together ?? []).map((oid) => [oid, OUTING_BY_ID[oid].label])),
+  };
+  if (def.gift && allowed.argsFor.give) labels.give = { [def.gift.id]: def.gift.label };
+  const req = requestForPrompt(s, id);
+  const text = [...turnContext(s, id), playerText, ...history.map((l) => l.text), req ? `${req.label} ${req.ask}` : ''].join(' ');
+  const times = [...clockTimes(text),
+    ...(allowed.argsFor.invite ?? []).map((iid) => ALL_INVITES.find((i) => i.id === iid)!.from),
+    ...(allowed.argsFor.ask_favor ?? []).map((fid) => FAVOR_BY_ID[fid].to)];
+  return {
+    labels, times, said: [playerText, ...history.filter((l) => l.who === 'player').map((l) => l.text)],
+    first: def.name.split(' ')[0], player: s.setup.name, playerText,
+    courses: CLASSES.map((c) => c.code.replace(/\s+/g, ' ').toUpperCase()),
+    dayText: text,
+  };
 }
 
 /**

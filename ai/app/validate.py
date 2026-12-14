@@ -206,3 +206,88 @@ def validate_passerby(raw: str) -> dict[str, Any]:
     raw_replies = o.get("replies")
     replies = [r for r in (_str(x, 90) for x in raw_replies) if r][:3] if isinstance(raw_replies, list) else []
     return {"say": say, "replies": replies}
+
+
+# ---------------------------------------------------------------- grounding a turn in what is true
+
+_STOP = {"with", "that", "this", "your", "have", "about", "from", "they", "them", "their", "what", "when", "where",
+         "will", "would", "could", "should", "just", "like", "into", "over", "some", "more", "than", "then", "there",
+         "here", "been", "were", "want", "need", "tonight", "today", "together", "says", "said", "around", "really",
+         "maybe", "also", "only", "very", "much", "each", "every", "other", "after", "before", "next", "near"}
+_GOODBYE = re.compile(r"\b(bye|goodbye|see (you|ya)|later|take care|catch you|gotta (go|run)|got to (go|run)|"
+                      r"(have|need|got) to (go|run|head|get going)|heading out|i should (go|get going|head))\b", re.I)
+
+
+def _stems(text: str, skip: set[str]) -> list[str]:
+    """Content words of a label, shortened to a stem so 'milkshakes' matches 'milkshake'."""
+    words = re.findall(r"[a-z]+", text.lower().replace("'", ""))
+    return sorted({w[:5] for w in words if len(w) >= 4 and w not in _STOP and w not in skip})
+
+
+def mentions(say: str, label: str, skip: set[str]) -> bool:
+    """Whether a line actually talks about this invitation, fact, favor, gift or outing."""
+    stems = _stems(label, skip)
+    if not stems:
+        return True
+    low = re.sub(r"[^a-z ]", "", say.lower().replace("'", ""))
+    hits = sum(1 for s in stems if s in low)
+    return hits >= (2 if len(stems) >= 5 else 1)
+
+
+_WEEKDAY = re.compile(r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b", re.I)
+
+
+def weekdays(text: str) -> list[str]:
+    """Weekday names mentioned in text, lowercase."""
+    return [m.group(1).lower() for m in _WEEKDAY.finditer(text)]
+
+
+_COURSE = re.compile(r"\b[A-Z]{2,4} ?\d{3}\b")
+
+
+def ground_turn(t: Turn, labels: dict[str, dict[str, str]], times: set[int], said: list[str],
+                first: str, player: str, player_text: str, courses: list[str] | None = None,
+                day_text: str | None = None) -> tuple[Turn, list[str]]:
+    """Makes a turn match what is true and what it says. Mirrors groundTurn in src/agents/schema.ts.
+
+    - A line that names a clock time the game did not give is rejected (it could invent a plan).
+    - An action the words do not carry out is dropped: ending the conversation without a goodbye,
+      inviting, sharing, asking or suggesting without mentioning what.
+    - Suggested replies are cleaned: no repeats, nothing the player already said, no invented times,
+      nothing in the character's voice.
+    """
+    warnings: list[str] = []
+    allowed = {m % 720 for m in times}
+    if not clock_times(t.say) <= allowed:
+        raise Invalid("mentions a time the game did not give")
+    days = set(weekdays(day_text or ""))
+    invents_day = (lambda x: day_text is not None and not set(weekdays(x)) <= days)
+    if invents_day(t.say):
+        raise Invalid("mentions a day the game did not give")
+    skip = {first.lower(), player.lower()}
+    if t.action == "end_conversation" and not (_GOODBYE.search(t.say) or _GOODBYE.search(player_text)):
+        warnings.append("end_conversation without a goodbye; using none")
+        t.action, t.action_arg = "none", ""
+    elif t.action in labels and t.action_arg in labels[t.action] and not mentions(t.say, labels[t.action][t.action_arg], skip):
+        warnings.append(f"{t.action} not mentioned in the line; using none")
+        t.action, t.action_arg = "none", ""
+    seen = {re.sub(r"\W+", " ", s.lower()).strip() for s in said if s}
+    known = {re.sub(r"\s+", " ", c).upper() for c in (courses or [])}
+    replies: list[str] = []
+    for r in t.replies:
+        r = r.strip().strip('"')
+        key = re.sub(r"\W+", " ", r.lower()).strip()
+        if not key or key in seen or not clock_times(r) <= allowed:
+            continue
+        if any(re.sub(r"\s+", " ", c).upper() not in known for c in _COURSE.findall(r)):
+            continue
+        if invents_day(r):
+            continue
+        if re.match(rf"^({re.escape(first)}|{re.escape(player)})\s*:", r, re.I):
+            continue
+        seen.add(key)
+        replies.append(r)
+    if len(replies) < len(t.replies):
+        warnings.append(f"dropped {len(t.replies) - len(replies)} suggested repl{'y' if len(t.replies) - len(replies) == 1 else 'ies'}")
+    t.replies = replies[:3]
+    return t, warnings

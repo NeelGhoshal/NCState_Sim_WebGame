@@ -189,3 +189,102 @@ export function validatePasserby(line: unknown): Checked<{ say: string; replies:
   const replies = Array.isArray(o.replies) ? o.replies.map((r) => str(r, 90)).filter(Boolean).slice(0, 3) : [];
   return { ok: true, value: { say, replies }, warnings: [] };
 }
+
+// ---------------------------------------------------------------- grounding a turn in what is true
+
+const STOP = new Set(['with', 'that', 'this', 'your', 'have', 'about', 'from', 'they', 'them', 'their', 'what', 'when', 'where',
+  'will', 'would', 'could', 'should', 'just', 'like', 'into', 'over', 'some', 'more', 'than', 'then', 'there',
+  'here', 'been', 'were', 'want', 'need', 'tonight', 'today', 'together', 'says', 'said', 'around', 'really',
+  'maybe', 'also', 'only', 'very', 'much', 'each', 'every', 'other', 'after', 'before', 'next', 'near']);
+const GOODBYE = /\b(bye|goodbye|see (you|ya)|later|take care|catch you|gotta (go|run)|got to (go|run)|(have|need|got) to (go|run|head|get going)|heading out|i should (go|get going|head))\b/i;
+
+function stems(text: string, skip: Set<string>): string[] {
+  const words = text.toLowerCase().replace(/'/g, '').match(/[a-z]+/g) ?? [];
+  return [...new Set(words.filter((w) => w.length >= 4 && !STOP.has(w) && !skip.has(w)).map((w) => w.slice(0, 5)))].sort();
+}
+
+/** Whether a line actually talks about this invitation, fact, favor, gift or outing. */
+export function mentions(say: string, label: string, skip: Set<string>): boolean {
+  const st = stems(label, skip);
+  if (!st.length) return true;
+  const low = say.toLowerCase().replace(/'/g, '').replace(/[^a-z ]/g, '');
+  const hits = st.filter((s) => low.includes(s)).length;
+  return hits >= (st.length >= 5 ? 2 : 1);
+}
+
+export interface Grounding {
+  /** What each action and argument is about. */
+  labels: Record<string, Record<string, string>>;
+  /** Clock times the line may mention (minutes since midnight or any equivalent). */
+  times: number[];
+  /** What the player has said in this conversation, including just now. */
+  said: string[];
+  first: string; player: string; playerText: string;
+  /** Course codes that exist (the player's classes). A reply naming another is dropped. */
+  courses?: string[];  /** Text whose weekday names may be mentioned (the facts, the offers, the conversation). */
+  dayText?: string;
+}
+
+const WEEKDAY = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/gi;
+/** Weekday names mentioned in text, lowercase. */
+export const weekdays = (text: string) => [...text.matchAll(WEEKDAY)].map((m) => m[1].toLowerCase());
+
+/** A course code like "CH 101" or "ENG101". */
+export const COURSE = /\b[A-Z]{2,4} ?\d{3}\b/g;
+
+/**
+ * Makes a turn match what is true and what it says. Mirrors ground_turn in ai/app/validate.py.
+ * A line naming a clock time the game did not give is rejected; an action the words do not carry
+ * out is dropped; suggested replies lose repeats, invented times and lines in the wrong voice.
+ */
+export function groundTurn(t: AgentTurn, g: Grounding): Checked<AgentTurn> {
+  const warnings: string[] = [];
+  const allowed = new Set(g.times.map((m) => m % 720));
+  if ([...clockTimes(t.say)].some((m) => !allowed.has(m))) return { ok: false, error: 'mentions a time the game did not give' };
+  const days = new Set(weekdays(g.dayText ?? ''));
+  const inventsDay = (x: string) => weekdays(x).some((d) => !days.has(d));
+  if (g.dayText !== undefined && inventsDay(t.say)) return { ok: false, error: 'mentions a day the game did not give' };
+  const skip = new Set([g.first.toLowerCase(), g.player.toLowerCase()]);
+  const out: AgentTurn = { ...t, replies: [] };
+  if (out.action === 'end_conversation' && !(GOODBYE.test(out.say) || GOODBYE.test(g.playerText))) {
+    warnings.push('end_conversation without a goodbye; using none');
+    out.action = 'none'; out.action_arg = '';
+  } else if (g.labels[out.action]?.[out.action_arg] !== undefined && !mentions(out.say, g.labels[out.action][out.action_arg], skip)) {
+    warnings.push(`${out.action} not mentioned in the line; using none`);
+    out.action = 'none'; out.action_arg = '';
+  }
+  const norm = (x: string) => x.toLowerCase().replace(/\W+/g, ' ').trim();
+  const seen = new Set(g.said.filter(Boolean).map(norm));
+  const voice = new RegExp(`^(${escapeRe(g.first)}|${escapeRe(g.player)})\\s*:`, 'i');
+  const known = new Set(g.courses ?? []);
+  const inventsCourse = (r: string) => (r.match(COURSE) ?? []).some((c) => !known.has(c.replace(/\s+/g, ' ').toUpperCase()));
+  for (const raw of t.replies) {
+    const r = raw.trim().replace(/^"|"$/g, '');
+    const k = norm(r);
+    if (!k || seen.has(k) || [...clockTimes(r)].some((m) => !allowed.has(m)) || voice.test(r) || inventsCourse(r)) continue;
+    if (g.dayText !== undefined && inventsDay(r)) continue;
+    seen.add(k);
+    out.replies.push(r);
+  }
+  if (out.replies.length < t.replies.length) warnings.push(`dropped ${t.replies.length - out.replies.length} suggested replies`);
+  out.replies = out.replies.slice(0, 3);
+  return { ok: true, value: out, warnings };
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Three reply chips: the model's (already cleaned), topped up with ones that fit any line: a
+ * reaction, a follow-up, a way out. Never a repeat of what the player already said.
+ */
+export function topUpReplies(replies: string[], say: string, said: string[]): string[] {
+  const norm = (x: string) => x.toLowerCase().replace(/\W+/g, ' ').trim();
+  const have = new Set([...replies, ...said].map(norm));
+  const asked = /\?\s*$/.test(say.trim());
+  const extra = asked
+    ? ['Honestly, I am not sure yet.', 'What about you?', 'I should get going.']
+    : ['Oh, really? Tell me more.', 'How is your day going?', 'I should get going.'];
+  const out = replies.slice(0, 3);
+  for (const e of extra) if (out.length < 3 && !have.has(norm(e))) { out.push(e); have.add(norm(e)); }
+  return out;
+}

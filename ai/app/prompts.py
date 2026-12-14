@@ -43,6 +43,9 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
         f"Right now: day {req.day}, {fmt_time(req.minute)}. You are {a.activity}. You must leave in {a.minutesLeft} minutes.",
         f"You are talking with {p.name} ({p.pronouns}). Relationship: {a.rel}/100. Your note on them: {a.note}",
         f"What you remember. You know nothing about the player beyond this:\n{memories}",
+        ("Facts about right now (true; use them when they come up, never contradict them, and never invent other "
+         "times, days, places or plans; if asked something not covered here or in your memories, say you are not sure):\n"
+         + "\n".join(f"- {c}" for c in req.context)) if req.context else "",
         *campus_block(req.university, happenings or [], background or []),
         f"Actions you may take this turn: {', '.join(req.allowed.actions)}.",
         f"Invitations you may extend (only if it fits naturally):\n{invites}" if invites else "",
@@ -57,8 +60,14 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
         "You cannot give money, grades, or anything not listed. Do not invent events that already happened.",
         'Reply ONLY with a JSON object: {"say": string, "action": string, "action_arg": string, '
         '"relationship_delta": integer -3..3, "replies": [3 strings], "memory": string}.',
-        '"say" is under 60 words, spoken aloud. "replies" are three short, varied things the player might say next, '
-        'in first person. "memory" is one short sentence worth remembering about this exchange, or "".',
+        '"say" is under 60 words, spoken aloud, and answers what the player just said. Choose the action that matches '
+        'your words: only take one if your line actually does it (names the invitation, shares the fact, asks the favor, '
+        'suggests the outing, says goodbye); otherwise "none".',
+        f'"replies" are three different things {p.name} could say back to your line, in {p.name}\'s own words (first '
+        'person, under 12 words each): one that answers or reacts to it, one follow-up question about it, and one that '
+        'moves on or wraps up. They must make sense right after your line, must not repeat what the player already said, '
+        'and must not promise anything, mention clock times, or claim facts about the player that are not in this prompt.',
+        '"memory" is one short sentence worth remembering about this exchange, or "".',
     ]
     if req.opening:
         parts.insert(-2, f"You spotted {p.name} nearby and walked over to start this conversation yourself. Why: {req.opening.about} "

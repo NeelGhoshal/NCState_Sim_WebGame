@@ -108,6 +108,10 @@ class TurnRequest(BaseModel):
     favors: list[FavorOption] = []
     outings: list[OutingOption] = Field(default=[], max_length=10)
     request: RequestOption | None = None
+    # True facts from the engine (time and place, the player's classes and plans, where the character
+    # goes next). The character may use them and must not contradict them or invent other times.
+    context: list[str] = Field(default=[], max_length=14)
+    courses: list[str] = Field(default=[], max_length=12)  # course codes that exist (the player's classes)
     history: list[Line] = []
     playerText: str = Field(max_length=300)
     opening: Opening | None = None

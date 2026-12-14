@@ -34,6 +34,11 @@ relationships and invitations. A model only picks one action from a fixed list a
 writes the words. Nothing a model returns is applied until it has been validated twice
 (in `ai/app/validate.py`, then `src/agents/schema.ts`) and accepted by the engine.
 
+Dialogue turns are also grounded (`ground_turn` in `ai/app/validate.py`, mirrored by `groundTurn` in
+`src/agents/schema.ts`): the client sends true facts (`turnContext` in `src/agents/runtime.ts`); a line naming
+a clock time or weekday the game did not give is rejected; an action the words do not carry out is dropped; and
+suggested replies lose repeats, invented times, days and course codes, then are topped up to three.
+
 When adding a feature, put the state change in `src/engine/` and let the agent choose
 or describe it. Never let model text set a number directly. The AI service never keeps
 game state between calls: the client sends a snapshot with each request.

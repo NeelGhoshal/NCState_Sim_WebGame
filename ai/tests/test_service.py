@@ -240,7 +240,7 @@ def test_opening_turn_prompts_character_to_speak_first():
 
     async def chat(messages, tier, max_tokens=500, temperature=0.8):
         seen["messages"] = messages
-        return ChatResult('{"say":"Hey! Got a sec?","action":"invite","action_arg":"jordan_meeting","relationship_delta":1}', "fake", 100, 20)
+        return ChatResult('{"say":"Hey! Got a sec? Come to our interest meeting.","action":"invite","action_arg":"jordan_meeting","relationship_delta":1}', "fake", 100, 20)
 
     c = TestClient(create_app(chat=chat, provider_info=INFO))
     req = {**TURN_REQ, "playerText": "", "allowed": {"actions": ["none", "invite"], "argsFor": {"invite": ["jordan_meeting"]}},
@@ -361,7 +361,7 @@ def _turn_prompt(req: dict) -> str:
 
     async def chat(messages, tier, max_tokens=500, temperature=0.8):
         seen["system"] = messages[0]["content"]
-        return ChatResult('{"say":"Sure, let\'s go.","action":"go_together","action_arg":"pcj_coffee"}', "fake", 50, 10)
+        return ChatResult('{"say":"Sure, let\'s grab coffee.","action":"go_together","action_arg":"pcj_coffee"}', "fake", 50, 10)
 
     seen["r"] = TestClient(create_app(chat=chat, provider_info=INFO)).post("/api/agent/turn", json=req).json()
     return seen
@@ -380,3 +380,59 @@ def test_turn_without_outings_says_not_to_suggest_them():
     assert "cannot go anywhere or do anything together" in seen["system"]
     # Not allowed, so the validator drops the action
     assert seen["r"]["turn"]["action"] == "none"
+
+
+def _ground(reply: dict, **extra):
+    req = {**TURN_REQ, **extra}
+    seen = {}
+
+    async def chat(messages, tier, max_tokens=500, temperature=0.8):
+        seen["system"], seen["temperature"] = messages[0]["content"], temperature
+        return ChatResult(json.dumps(reply), "fake", 50, 10)
+
+    seen["r"] = TestClient(create_app(chat=chat, provider_info=INFO)).post("/api/agent/turn", json=req).json()
+    return seen
+
+
+def test_turn_uses_the_engine_facts_and_runs_cooler():
+    seen = _ground({"say": "CH 101 is at 10:15, in Dabney Hall."}, context=["CH 101 Chemistry: 10:15 AM to 11:05 AM in Dabney Hall"])
+    assert "Facts about right now" in seen["system"] and "Dabney Hall" in seen["system"]
+    assert seen["r"]["ok"] and seen["temperature"] < 0.8
+
+
+def test_turn_rejects_a_time_the_game_did_not_give():
+    assert _ground({"say": "The quiz is at 2pm on Friday."}, context=["CH 101: 10:15 AM in Dabney Hall"])["r"]["ok"] is False
+    # A time the player said themselves may be repeated
+    assert _ground({"say": "6pm works?"}, playerText="dinner at 6pm?")["r"]["ok"] is True
+
+
+def test_turn_drops_actions_the_words_do_not_carry_out():
+    # Ending without a goodbye
+    r = _ground({"say": "Morning. You in CH 101?", "action": "end_conversation"})["r"]
+    assert r["turn"]["action"] == "none"
+    r = _ground({"say": "Gotta run, see you in class!", "action": "end_conversation"})["r"]
+    assert r["turn"]["action"] == "end_conversation"
+    # Sharing a fact without saying it
+    facts = {"allowed": {"actions": ["none", "share_info"], "argsFor": {"share_info": ["f1"]}},
+             "facts": [{"id": "f1", "text": "Tuffy's milkshakes are the best stress cure in Talley."}]}
+    assert _ground({"say": "What's your mood today?", "action": "share_info", "action_arg": "f1"}, **facts)["r"]["turn"]["action"] == "none"
+    assert _ground({"say": "Honestly? Tuffy's milkshakes cure any stress.", "action": "share_info", "action_arg": "f1"}, **facts)["r"]["turn"]["action"] == "share_info"
+
+
+def test_turn_cleans_suggested_replies():
+    r = _ground({"say": "Rough day?", "replies": ["hi", "Yeah, chem was hard.", "yeah, chem was hard", "Maya: I know", "See you at 9pm"]})["r"]
+    assert r["turn"]["replies"] == ["Yeah, chem was hard."]
+
+
+def test_turn_drops_replies_naming_courses_that_do_not_exist():
+    r = _ground({"say": "You in my classes?", "replies": ["Yeah, I'm in your ENG 101.", "Just CH 101.", "Not sure."]}, courses=["CH 101"])["r"]
+    assert r["turn"]["replies"] == ["Just CH 101.", "Not sure."]
+
+
+def test_turn_rejects_a_weekday_the_game_did_not_give():
+    ctx = {"context": ["It is Monday. An invitation you may offer: Interest meeting, Monday at 6:00 PM."]}
+    assert _ground({"say": "We meet every Thursday at 6 PM."}, **ctx)["r"]["ok"] is False
+    assert _ground({"say": "We meet Monday at 6 PM."}, **ctx)["r"]["ok"] is True
+    r = _ground({"say": "Come by!", "replies": ["See you Friday!", "See you tonight!"]}, **ctx)["r"]
+    assert r["turn"]["replies"] == ["See you tonight!"]
+
