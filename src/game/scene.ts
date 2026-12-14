@@ -8,7 +8,7 @@ import {
 import { findPath, findRoute, smoothRoute, walkCost } from '../engine/grid';
 import type { GameState } from '../engine/state';
 import { moveBody, footpathAssist, stepCar, drivable, canPark, spotUnder, spotsNear, carPoints, type CarBody } from './motion';
-import { Autopilot, planDrive } from './autopilot';
+import { planDrive, spotApproach } from './autopark';
 import { openObjectives, type Objective } from '../ui/objectives';
 import { type GameMap, type ParkingSpot, type Pt, isSolid } from '../engine/types';
 import {
@@ -101,15 +101,8 @@ export class WorldScene extends Phaser.Scene {
   private ticketAt = -99;
   /** When the HUD was last told about a move made at speed (driving, riding); see moved(). */
   private hudAt = 0;
-  /** Auto-park: the car driving itself to a space, then easing into it. */
-  private auto: Autopilot | null = null;
-  private autoWait = 0;
-  private settle: { t: number; from: { x: number; y: number; angle: number }; to: { x: number; y: number; angle: number } } | null = null;
-  private driveGfx!: Phaser.GameObjects.Graphics;
-  private driveTimer = 0;
   /** Camera look-ahead while driving (pixels), eased so it never jumps. */
   private lead = { x: 0, y: 0 };
-  private isStreet: (x: number, y: number) => boolean = () => false;
 
   constructor() { super('world'); }
 
@@ -132,7 +125,6 @@ export class WorldScene extends Phaser.Scene {
     bus.on('autopark', () => { if (!ctx.modal) this.openParkPicker(); });
     bus.on('objective', (o: Objective | null) => this.setObjective(o));
     this.routeGfx = this.add.graphics().setDepth(6);
-    this.driveGfx = this.add.graphics().setDepth(6);
 
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       if (ctx.modal || !ctx.state || p.button !== 0) return;
@@ -223,7 +215,6 @@ export class WorldScene extends Phaser.Scene {
     this.player.img.setDepth(500);
     this.placePlayer(s.x, s.y);
     this.canDrive = drivable(this.map);
-    { const m = this.map; this.isStreet = (x, y) => x >= 0 && y >= 0 && x < m.w && y < m.h && m.ground[y * m.w + x] === 'road'; }
     if (this.driving) this.leaveWheel();
 
     for (const a of this.agents.values()) { a.img.destroy(); a.label?.destroy(); }
@@ -744,15 +735,12 @@ export class WorldScene extends Phaser.Scene {
     this.lead = { x: 0, y: 0 };
     this.cameras.main.startFollow(this.player.img, false, 1, 1).setFollowOffset(0, 0);
     bus.emit('driving', true);
-    toast('Press K or the Auto-park button, or click a parking space, to have the car park itself.');
+    toast('Press K or the Auto-park button, or click a marked parking space, to park there straight away.');
   }
 
-  /** Back on foot: the walking camera, and no autopilot. */
+  /** Back on foot: the walking camera. */
   private leaveWheel() {
     this.driving = null;
-    this.auto = null;
-    this.settle = null;
-    this.driveGfx.clear();
     this.player.img.setVisible(true);
     this.cameras.main.startFollow(this.player.img, true, 0.15, 0.15).setFollowOffset(0, 0);
     bus.emit('driving', false);
@@ -761,7 +749,6 @@ export class WorldScene extends Phaser.Scene {
   private getOutOfCar() {
     const s = ctx.state!, c = this.driving!;
     if (Math.abs(c.v) > 0.4) { toast('Stop first: hold S to brake.'); return; }
-    if (this.auto || this.settle) this.cancelAuto();
     // In a marked space: square up in it, so the car sits neatly in the lines
     const marked = spotUnder(this.map, c);
     if (marked) { c.x = marked.x; c.y = marked.y; c.angle = facing(marked.angle, c.angle); }
@@ -804,9 +791,8 @@ export class WorldScene extends Phaser.Scene {
     if (!ctx.state) return;
     if (!this.driving) { toast('Get in your car first.'); return; }
     const opts = this.parkChoices().map((ch) => ({ label: ch.spot.label, detail: ch.note, onClick: () => this.startAutoPark(ch.spot) }));
-    if (this.auto || this.settle) opts.unshift({ label: 'Stop auto-parking', detail: 'you take the wheel', onClick: () => this.cancelAuto('You take the wheel.') });
     const near = this.objective && this.objective.mapId === this.map.id ? `near ${this.objective.label}` : 'nearby';
-    menu('Auto-park', `Parking spaces ${near}. The car drives itself there, parks, and you get out. You can also click any marked space on the map. Steer or brake to take over.`, opts);
+    menu('Auto-park', `Parking spaces ${near}. Pick one and your car is parked there at once, with you beside it. You can also click any marked space on the map.`, opts);
   }
 
   /** Clicked the map at the wheel: the nearest marked space to the click, if one is close. */
@@ -816,71 +802,20 @@ export class WorldScene extends Phaser.Scene {
     else if (this.map.parking?.length) toast('Click a marked parking space (the white stalls, or a P bay by the curb) to park there.');
   }
 
+  /**
+   * Auto-park: the car is in the space at once, and you get out beside it. It costs no time; only
+   * spaces you could drive to count.
+   */
   private startAutoPark(spot: ParkingSpot) {
     const c = this.driving;
     if (!c) return;
-    const pts = planDrive(this.map, c, spot);
-    if (!pts) { toast(`Can't find a way to ${spot.label} from here.`, 'warn'); this.auto = null; this.driveGfx.clear(); return; }
-    this.auto = new Autopilot(pts, spot);
-    this.settle = null;
-    this.autoWait = 0;
-    toast(`Auto-parking at ${spot.label}. Steer or brake to take over.`, 'ok');
-    this.driveTimer = 0;
-  }
-
-  private cancelAuto(msg?: string) {
-    this.auto = null;
-    this.settle = null;
-    this.driveGfx.clear();
-    if (msg) toast(msg);
-  }
-
-  /**
-   * How far ahead the autopilot must stop: before a red light's stop line (or a yellow it can still
-   * stop for), or behind a car or person in its path. Infinity when the way is clear.
-   */
-  private autoHold(c: CarBody, ap: Autopilot, tr: Traffic | null): { d: number; blocked: boolean } {
-    let prev: Pt = { x: c.x, y: c.y };
-    const stopDist = (c.v * c.v) / (2 * 8) + 0.5;
-    for (const q of ap.ahead(c, 6, 0.4)) {
-      if (tr) for (const l of tr.net.stopLines) {
-        if (Math.abs(l.x0 - q.x) > 4 || Math.abs(l.y0 - q.y) > 4) continue;
-        if (!segmentsCross(prev.x, prev.y, q.x, q.y, l.x0, l.y0, l.x1, l.y1)) continue;
-        const light = carLight(tr.net, l.signal, l.main, tr.clock);
-        // The nose (half a car ahead of the centre) stops at the line
-        if (light === 'red' || (light === 'yellow' && q.d > stopDist)) return { d: q.d - 0.65, blocked: false };
-      }
-      if (q.d <= 3.2 && this.carBlocked(carPoints(q.x, q.y, q.angle), tr)) return { d: q.d - 0.9, blocked: true };
-      prev = q;
-    }
-    return { d: Infinity, blocked: false };
-  }
-
-  /** Arrived: ease the last few centimetres into the space, square to its lines. */
-  private beginSettle() {
-    const c = this.driving!, sp = this.auto!.spot;
-    this.settle = { t: 0, from: { x: c.x, y: c.y, angle: c.angle }, to: { x: sp.x, y: sp.y, angle: facing(sp.angle, c.angle) } };
-    this.auto = null;
-    this.driveGfx.clear();
-    c.v = 0; c.steer = 0;
-  }
-
-  /** The route the car is driving and the space it is heading for. */
-  private drawDrive() {
-    const g = this.driveGfx, ap = this.auto, c = this.driving;
-    g.clear();
-    if (!ap || !c) return;
-    g.lineStyle(4, 0x4da3ff, 0.75);
-    g.beginPath();
-    g.moveTo(c.x * TS, c.y * TS);
-    for (let k = ap.next; k < ap.pts.length; k++) g.lineTo(ap.pts[k].x * TS, ap.pts[k].y * TS);
-    g.strokePath();
-    const box = carPoints(ap.spot.x, ap.spot.y, ap.spot.angle, 1.3, 0.72);
-    g.fillStyle(0x4da3ff, 0.3);
-    g.lineStyle(3, 0x4da3ff, 1);
-    const ring = [box[0], box[1], box[3], box[2]].map((p) => new Phaser.Math.Vector2(p.x * TS, p.y * TS));
-    g.fillPoints(ring, true);
-    g.strokePoints(ring, true);
+    if (Math.abs(c.v) > 0.4) { toast('Stop first: hold S to brake.'); return; }
+    if (!planDrive(this.map, c, spot)) { toast(`Can't find a way to ${spot.label} from here.`, 'warn'); return; }
+    c.x = spot.x; c.y = spot.y; c.angle = spotApproach(spot).heading; c.v = 0; c.steer = 0;
+    this.carImg!.setPosition(c.x * TS, c.y * TS).setRotation(c.angle).setTexture('mycar:0');
+    this.cameras.main.flash(180, 255, 255, 255);
+    this.getOutOfCar();
+    this.cameras.main.centerOn(this.pos.x * TS, this.pos.y * TS);
   }
 
   /** A walkable tile next to the car, clear of it. */
@@ -916,36 +851,9 @@ export class WorldScene extends Phaser.Scene {
   private drive(s: GameState, dt: number, tr: Traffic | null): boolean {
     const c = this.driving!, key = this.moveKeys();
     const prev = { x: c.x, y: c.y };
-    let throttle = -key.y, steer = key.x;
-    let placed: { x: number; y: number; angle: number; v: number } | null = null;
-    if ((this.auto || this.settle) && (key.x || key.y)) this.cancelAuto('You take the wheel.');
-    if (this.settle) {
-      // Easing into the space, then out of the car
-      const st = this.settle;
-      st.t = Math.min(1, st.t + dt / 0.6);
-      const e = st.t * st.t * (3 - 2 * st.t);
-      c.x = st.from.x + (st.to.x - st.from.x) * e;
-      c.y = st.from.y + (st.to.y - st.from.y) * e;
-      c.angle = st.from.angle + Math.atan2(Math.sin(st.to.angle - st.from.angle), Math.cos(st.to.angle - st.from.angle)) * e;
-      throttle = 0; steer = 0;
-    } else if (this.auto) {
-      const ap = this.auto;
-      const hold = this.autoHold(c, ap, tr);
-      const d = ap.control(c, dt, hold.d, this.canDrive, this.isStreet);
-      if (d.arrived) this.beginSettle();
-      else {
-        throttle = d.throttle; steer = d.steer;
-        if (d.place) placed = d.place;
-        // Waiting on something in the road for a long time: say so once
-        this.autoWait = hold.blocked && Math.abs(c.v) < 0.2 ? this.autoWait + dt : 0;
-        if (this.autoWait > 6) { this.autoWait = -30; toast('Something is in the way. Wait, steer round it, or pick another space (K).'); }
-      }
-      this.driveTimer -= dt;
-      if (this.driveTimer <= 0 && this.auto) { this.driveTimer = 0.15; this.drawDrive(); }
-    }
-    if (placed) { c.x = placed.x; c.y = placed.y; c.angle = placed.angle; c.v = placed.v; c.steer = 0; }
-    else if (!this.settle) stepCar(c, throttle, steer, dt, this.canDrive, (pts) => this.carBlocked(pts, tr), (x, y) => isSolid(this.map, x, y));
-    const braking = (throttle < 0 && c.v > 0.2) || (throttle > 0 && c.v < -0.2) || (!!this.auto && throttle <= 0 && c.v > 0.3);
+    const throttle = -key.y, steer = key.x;
+    stepCar(c, throttle, steer, dt, this.canDrive, (pts) => this.carBlocked(pts, tr), (x, y) => isSolid(this.map, x, y));
+    const braking = (throttle < 0 && c.v > 0.2) || (throttle > 0 && c.v < -0.2);
     // The camera leads the car by about a third of a second of travel
     const k = 1 - Math.exp(-dt * 2.5);
     this.lead.x += (Math.cos(c.angle) * c.v * 0.35 * TS - this.lead.x) * k;
@@ -964,7 +872,6 @@ export class WorldScene extends Phaser.Scene {
     const tx = Math.floor(c.x), ty = Math.floor(c.y);
     if ((tx !== s.x || ty !== s.y) && !isSolid(this.map, tx, ty)) { s.x = tx; s.y = ty; this.player.x = tx; this.player.y = ty; this.moved(); }
     if (tr && c.v > 0.5) this.checkRedLight(tr, prev, c);
-    if (this.settle && this.settle.t >= 1) { this.settle = null; this.getOutOfCar(); }
     return true;
   }
 
@@ -1142,7 +1049,6 @@ export class WorldScene extends Phaser.Scene {
     if (t.type === 'alight') return `Get off at ${BUS_STOPS[t.stop].name}`;
     if (t.type === 'car') return 'Drive your car';
     if (t.type === 'park') {
-      if (this.auto || this.settle) return 'Auto-parking… (steer or brake to take over)';
       return canPark(this.map, this.driving!) ? 'Park here and get out' : 'No parking here: find a lot or a marked space, or press K to auto-park';
     }
     if (t.type === 'obj' && t.it.kind === 'bus') {
