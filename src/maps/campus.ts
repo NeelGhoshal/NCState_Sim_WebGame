@@ -6,8 +6,8 @@
 // Map data © OpenStreetMap contributors, ODbL.
 import { MapBuilder, polyArea, polyBounds } from '../engine/mapBuilder';
 import { reachable } from '../engine/grid';
-import { buildRoadNet, projectToNet, routeBetween, type NetPoint, type RouteStep } from '../engine/roads';
-import type { BuildingMeta, BuildingStyle, GameMap, Ground, MapLine, Pt } from '../engine/types';
+import { buildRoadNet, projectToNet, routeBetween, type NetPoint, type RoadNet, type RouteStep } from '../engine/roads';
+import type { BuildingMeta, BuildingStyle, GameMap, Ground, MapLine, ParkingSpot, Pt } from '../engine/types';
 import { isSolid } from '../engine/types';
 import { N } from '../data/names';
 import { CLASSES } from '../data/classes';
@@ -360,12 +360,165 @@ export function buildCampus(): GameMap {
     if (d < bestCar) { bestCar = d; CAR_START.x = x + 1; CAR_START.y = y + 0.5; }
   }
   if (!isFinite(bestCar)) throw new Error('campus: no parking lot for the car');
+  map.parking = parkingSpots(map, net);
   const reach = reachable(map, map.spawn);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const g = map.ground[y * W + x];
     if ((g === 'sidewalk' || g === 'plaza') && hash(x * 3, y * 5) % 7 === 0 && reach.has(y * W + x) && !isSolid(map, x, y)) map.crowdSpots.push({ x, y });
   }
   return map;
+}
+
+// ---------------------------------------------------------------- parking spaces
+
+/** Stall and bay sizes in tiles. A space is a little roomier than the car (1.15 x 0.58). */
+const STALL = { w: 0.8, d: 1.45, aisle: 1.3 };
+/** The footprint a space must fit: the car plus a small margin. */
+const FIT = { len: 1.22, wid: 0.64 };
+
+/** Points over a space's footprint: corners, edges and middle, so no tile inside it is missed. */
+function corners(x: number, y: number, a: number) {
+  const c = Math.cos(a), s = Math.sin(a), hl = FIT.len / 2, hw = FIT.wid / 2, out: Pt[] = [];
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 2; j++) {
+    const u = -hl + (i * 2 * hl) / 4, v = -hw + j * hw;
+    out.push({ x: x + u * c - v * s, y: y + u * s + v * c });
+  }
+  return out;
+}
+
+/**
+ * Marked parking spaces: stalls laid out in rows along each OSM lot (back-to-back rows with an aisle
+ * between them, lined up with the lot's longest side), and kerbside bays along campus service drives
+ * away from the through streets, where traffic never runs. Only spaces you can drive to are kept.
+ */
+function parkingSpots(map: GameMap, net: RoadNet): ParkingSpot[] {
+  const W = map.w, H = map.h;
+  const ground = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? 'void' : map.ground[y * W + x]);
+  const drivable = (x: number, y: number) => {
+    const g = ground(x, y);
+    return (g === 'road' || g === 'parking' || g === 'underpass') && !isSolid(map, x, y);
+  };
+  // Drivable ground connected to the car's lot (and so to the streets)
+  const conn = new Uint8Array(W * H);
+  const q = [Math.floor(CAR_START.y) * W + Math.floor(CAR_START.x)];
+  conn[q[0]] = 1;
+  for (let i = 0; i < q.length; i++) {
+    const x = q[i] % W, y = (q[i] - x) / W;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const k = (y + dy) * W + x + dx;
+      if (!conn[k] && drivable(x + dx, y + dy)) { conn[k] = 1; q.push(k); }
+    }
+  }
+  const reached = (x: number, y: number) => conn[Math.floor(y) * W + Math.floor(x)] === 1;
+  // Near a through street (traffic, junctions, crosswalks): no kerbside bays
+  const busy = new Uint8Array(W * H);
+  for (const e of net.edges) {
+    const r = e.half + 2;
+    for (let i = 0; i + 3 < e.p.length; i += 2) {
+      const ax = e.p[i], ay = e.p[i + 1], bx = e.p[i + 2], by = e.p[i + 3];
+      const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5);
+      for (let k = 0; k <= n; k++) {
+        const cx = ax + ((bx - ax) * k) / n, cy = ay + ((by - ay) * k) / n;
+        for (let y = Math.floor(cy - r); y <= Math.floor(cy + r); y++) for (let x = Math.floor(cx - r); x <= Math.floor(cx + r); x++) {
+          if (x >= 0 && y >= 0 && x < W && y < H && Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r) busy[y * W + x] = 1;
+        }
+      }
+    }
+  }
+  for (const st of Object.values(BUS_STOPS)) {
+    for (let y = st.y - 4; y <= st.y + 4; y++) for (let x = st.x - 4; x <= st.x + 4; x++) if (x >= 0 && y >= 0 && x < W && y < H) busy[y * W + x] = 1;
+  }
+  // Spaces may not overlap
+  const taken = new Map<number, Pt[]>();
+  const key = (x: number, y: number) => Math.floor(y / 4) * 4096 + Math.floor(x / 4);
+  const clearOf = (x: number, y: number, min: number) => {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      for (const p of taken.get(key(x + dx * 4, y + dy * 4)) ?? []) if (Math.hypot(p.x - x, p.y - y) < min) return false;
+    }
+    return true;
+  };
+  const take = (x: number, y: number) => { const k = key(x, y); if (!taken.has(k)) taken.set(k, []); taken.get(k)!.push({ x, y }); };
+  // Each space is named for the nearest labelled building
+  const named = map.buildings.filter((m) => m.name && m.label !== false && m.style !== 'parking')
+    .map((m) => ({ name: m.name, x: m.x + m.w / 2, y: m.y + m.h / 2 }));
+  const nearName = (x: number, y: number) => {
+    let best = '', bd = 26 * 26;
+    for (const m of named) { const d = (m.x - x) ** 2 + (m.y - y) ** 2; if (d < bd) { bd = d; best = m.name; } }
+    return best;
+  };
+  const out: ParkingSpot[] = [];
+  const add = (x: number, y: number, angle: number, kind: ParkingSpot['kind'], label: string) => {
+    take(x, y);
+    out.push({ id: out.length, x, y, angle, kind, label });
+  };
+
+  // Lot stalls
+  for (const a of D.areas) {
+    if (a.k !== 'parking') continue;
+    const p = a.p;
+    let th = 0, longest = 0;
+    for (let i = 0; i < p.length; i += 2) {
+      const j = (i + 2) % p.length, l = Math.hypot(p[j] - p[i], p[j + 1] - p[i + 1]);
+      if (l > longest) { longest = l; th = Math.atan2(p[j + 1] - p[i + 1], p[j] - p[i]); }
+    }
+    const ux = Math.cos(th), uy = Math.sin(th), vx = -uy, vy = ux;
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (let i = 0; i < p.length; i += 2) {
+      const u = p[i] * ux + p[i + 1] * uy, v = p[i] * vx + p[i + 1] * vy;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    const cx = (p.reduce((s, n, i) => (i % 2 ? s : s + n), 0) * 2) / p.length;
+    const cy = (p.reduce((s, n, i) => (i % 2 ? s + n : s), 0) * 2) / p.length;
+    const label = nearName(cx, cy);
+    const lotLabel = label ? `Lot near ${label}` : 'Parking lot';
+    // Rows: one facing +v, the aisle, one facing -v, then the next pair backs onto it
+    const rows: { v: number; dir: 1 | -1 }[] = [];
+    for (let o = v0 + 0.1; o + STALL.d <= v1; o += 2 * STALL.d + STALL.aisle) {
+      rows.push({ v: o + STALL.d / 2, dir: 1 });
+      if (o + 2 * STALL.d + STALL.aisle <= v1 + 0.2) rows.push({ v: o + STALL.d * 1.5 + STALL.aisle, dir: -1 });
+    }
+    for (const r of rows) {
+      const angle = th + (r.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+      for (let u = u0 + 0.1 + STALL.w / 2; u + STALL.w / 2 <= u1; u += STALL.w) {
+        const x = u * ux + r.v * vx, y = u * uy + r.v * vy;
+        if (!reached(x, y)) continue;
+        if (!corners(x, y, angle).every((c) => ground(Math.floor(c.x), Math.floor(c.y)) === 'parking' && !map.obj[Math.floor(c.y) * W + Math.floor(c.x)])) continue;
+        // Room to drive in at the nose
+        const nx = x + Math.cos(angle) * (FIT.len / 2 + 0.6), ny = y + Math.sin(angle) * (FIT.len / 2 + 0.6);
+        if (!drivable(Math.floor(nx), Math.floor(ny))) continue;
+        if (!clearOf(x, y, 0.75)) continue;
+        add(x, y, angle, 'lot', lotLabel);
+      }
+    }
+  }
+
+  // Kerbside bays on service drives: the right-hand side of each direction, a bay every 1.6 tiles
+  for (const l of D.lines) {
+    if (l.k !== 'service' || l.tunnel || l.bridge) continue;
+    const p = l.p;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const ax = p[i], ay = p[i + 1], bx = p[i + 2], by = p[i + 3];
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len < 2.4) continue;
+      const tx = (bx - ax) / len, ty = (by - ay) / len;
+      for (let d = 1.2; d <= len - 1.2; d += 1.6) {
+        for (const side of [1, -1]) {
+          // Right of the direction of travel (y runs down the screen): (-ty, tx)
+          const x = ax + tx * d - ty * 0.42 * side, y = ay + ty * d + tx * 0.42 * side;
+          const angle = Math.atan2(ty * side, tx * side);
+          if (!reached(x, y) || busy[Math.floor(y) * W + Math.floor(x)]) continue;
+          if (!corners(x, y, angle).every((c) => drivable(Math.floor(c.x), Math.floor(c.y)) && ground(Math.floor(c.x), Math.floor(c.y)) === 'road')) continue;
+          // A lane stays open beside the bay
+          const ox = ax + tx * d + ty * 0.5 * side, oy = ay + ty * d - tx * 0.5 * side;
+          if (!drivable(Math.floor(ox), Math.floor(oy))) continue;
+          if (!clearOf(x, y, 1.3)) continue;
+          const name = nearName(x, y);
+          add(x, y, angle, 'curb', name ? `Curb by ${name}` : 'Curbside bay');
+        }
+      }
+    }
+  }
+  return out;
 }
 
 export const CAMPUS = buildCampus();

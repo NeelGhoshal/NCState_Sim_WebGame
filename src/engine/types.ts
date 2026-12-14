@@ -85,6 +85,18 @@ export interface GameMap {
   credit?: string;
   /** Streets, signals and crosswalks, on maps with traffic. */
   roads?: RoadNet;
+  /** Marked parking spaces (lot stalls and kerbside bays), on maps you can drive on. */
+  parking?: ParkingSpot[];
+}
+
+/** One parking space: where a parked car's centre sits and which way it points (radians). */
+export interface ParkingSpot {
+  id: number;
+  x: number; y: number; angle: number;
+  /** A stall in a lot, or a kerbside bay on a campus service drive. */
+  kind: 'lot' | 'curb';
+  /** "Lot near Talley Student Union", "Curb by Bagwell Hall". */
+  label: string;
 }
 
 export function isSolid(map: GameMap, x: number, y: number): boolean {

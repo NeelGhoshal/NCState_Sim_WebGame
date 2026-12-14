@@ -2,7 +2,7 @@
 // Interiors are drawn tile by tile in one canvas. Maps with vector data (the OSM campus) are
 // drawn in chunks: lawn tiles first, then smooth areas, streets, paths and the railroad, then
 // building outlines in brick, then labels. Collision still uses the tile grid.
-import type { BuildingMeta, BuildingStyle, GameMap, Ground, MapArea, MapLine, Obj } from '../engine/types';
+import type { BuildingMeta, BuildingStyle, GameMap, Ground, MapArea, MapLine, Obj, ParkingSpot } from '../engine/types';
 import type { RoadNet } from '../engine/roads';
 import { VEHICLE } from './motion';
 
@@ -103,7 +103,9 @@ function drawGround(c: CanvasRenderingContext2D, g: Ground, x: number, y: number
       break;
     }
     case 'parking':
-      c.strokeStyle = '#eee'; c.beginPath(); c.moveTo(px + 0.5, py); c.lineTo(px + 0.5, py + TS); c.stroke(); break;
+      // Maps with marked stalls paint those instead (drawParking)
+      if (!map.parking) { c.strokeStyle = '#eee'; c.beginPath(); c.moveTo(px + 0.5, py); c.lineTo(px + 0.5, py + TS); c.stroke(); }
+      break;
     case 'field':
       if (y % 2 === 0) { c.fillStyle = 'rgba(255,255,255,0.06)'; c.fillRect(px, py, TS, TS); } break;
     case 'site':
@@ -485,6 +487,44 @@ function drawLines(c: CanvasRenderingContext2D, ls: Prepared['lines'], overview:
 }
 
 /** Zebra crosswalks and stop lines at signalized junctions. */
+/**
+ * Marked parking: painted stall lines in the lots, and outlined bays with a small P along the
+ * service drives. Clicking one at the wheel parks there (see the scene's auto-park).
+ */
+function drawParking(c: CanvasRenderingContext2D, spots: ParkingSpot[], view: Box) {
+  c.save();
+  c.setLineDash([]);
+  c.lineCap = 'butt';
+  for (const sp of spots) {
+    if (sp.x < view.x0 - 2 || sp.x > view.x1 + 2 || sp.y < view.y0 - 2 || sp.y > view.y1 + 2) continue;
+    c.save();
+    c.translate(sp.x * TS, sp.y * TS);
+    c.rotate(sp.angle);
+    if (sp.kind === 'lot') {
+      // Two side lines and the back line; the open end faces the aisle (+x)
+      const hl = 0.72 * TS, hw = 0.4 * TS;
+      c.strokeStyle = 'rgba(244,242,236,0.85)';
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(hl, -hw); c.lineTo(-hl, -hw); c.lineTo(-hl, hw); c.lineTo(hl, hw);
+      c.stroke();
+    } else {
+      const hl = 0.75 * TS, hw = 0.33 * TS;
+      c.strokeStyle = 'rgba(244,242,236,0.9)';
+      c.lineWidth = 1.5;
+      c.strokeRect(-hl, -hw, hl * 2, hw * 2);
+      c.rotate(-sp.angle);
+      c.fillStyle = 'rgba(31,95,191,0.9)';
+      c.beginPath(); c.roundRect(-5, -5, 10, 10, 2); c.fill();
+      c.fillStyle = '#f4f1ea';
+      c.font = `bold 8px ${LABEL_FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText('P', 0, 0.5);
+    }
+    c.restore();
+  }
+  c.restore();
+}
+
 function drawRoadMarks(c: CanvasRenderingContext2D, net: RoadNet, view: Box) {
   const near = (x: number, y: number) => x >= view.x0 && x <= view.x1 && y >= view.y0 && y <= view.y1;
   c.setLineDash([]);
@@ -709,6 +749,7 @@ export function renderRegion(map: GameMap, x0: number, y0: number, w: number, h:
   }
   drawLines(c, P.lines.filter((l) => hits(l.b, view)), overview);
   if (!overview && map.roads) drawRoadMarks(c, map.roads, view);
+  if (!overview && map.parking) drawParking(c, map.parking, view);
 
   // Roofs rise above the footprint, so look a little further south for buildings that reach in.
   const tall: Box = { ...view, y1: view.y1 + MAX_HEIGHT_PX / TS };

@@ -9,6 +9,8 @@ import { unreadCount } from './phone';
 let hud: HTMLElement;
 let prompt: HTMLElement;
 let routeChip: HTMLElement;
+/** At the wheel: the HUD offers auto-park. */
+let driving = false;
 
 function bar(label: string, value: number, cls: string, invert = false) {
   const v = Math.round(value);
@@ -25,6 +27,7 @@ export function mountHud() {
     routeChip.hidden = !text;
     if (text) routeChip.innerHTML = esc(text).replace(/\[(\w)\]/g, '<kbd>$1</kbd>');
   });
+  bus.on('driving', (on: boolean) => { driving = on; render(); });
   bus.on('state', render);
   bus.on('map', render);
   bus.on('prompt', (text: string | null) => {
@@ -54,10 +57,13 @@ function render() {
     </div>
     <div class="hud-right">
       <span class="chip ${llmStatus().configured ? 'ok' : ''}">${llmStatus().configured ? `AI · ${esc(llmStatus().provider!)}` : 'Scripted'}</span>
+      ${driving ? '<button id="park-btn" class="panel">🅿️ Auto-park <kbd>K</kbd></button>' : ''}
       <button id="goto-btn" class="panel">🎯 Go to <kbd>O</kbd></button>
       <button id="phone-btn" class="panel">📱 Phone <kbd>P</kbd>${unread ? `<span class="badge">${unread}</span>` : ''}</button>
     </div>
     ${map.credit ? `<a class="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">${esc(map.credit)}</a>` : ''}`;
   hud.querySelector<HTMLButtonElement>('#phone-btn')!.onclick = () => bus.emit('phone');
   hud.querySelector<HTMLButtonElement>('#goto-btn')!.onclick = () => bus.emit('goto');
+  const park = hud.querySelector<HTMLButtonElement>('#park-btn');
+  if (park) park.onclick = () => bus.emit('autopark');
 }
