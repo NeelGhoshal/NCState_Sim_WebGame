@@ -94,7 +94,6 @@ export function showCreator() {
     <h2>Create your student</h2>
     <div class="form">
       <label>Name <input id="name" maxlength="24" value="Alex" /></label>
-      <label>Pronouns <select id="pron"><option>they/them</option><option>she/her</option><option>he/him</option></select></label>
     </div>
     <h3>Studies and housing</h3>
     <div class="form">
@@ -152,7 +151,8 @@ export function showCreator() {
   s.querySelector<HTMLButtonElement>('#back')!.onclick = showTitle;
   s.querySelector<HTMLButtonElement>('#go')!.onclick = () => {
     const name = (s.querySelector<HTMLInputElement>('#name')!.value.trim() || 'Alex').slice(0, 24);
-    const pronouns = s.querySelector<HTMLSelectElement>('#pron')!.value;
+    // Not asked for; kept for the prompts, which refer to the player
+    const pronouns = 'they/them';
     if (!validTraits(traits)) return;
     clearSave();
     ctx.state = newGame({

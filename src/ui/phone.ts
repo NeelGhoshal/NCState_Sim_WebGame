@@ -12,8 +12,10 @@ import { MAPS } from '../maps/index';
 import { llmStatus } from '../agents/gateway';
 import { el, esc, root, setModal, toast } from './dom';
 import { handleEvents } from './actions';
+import { TRACKS } from '../audio/tracks';
+import { musicPrefs, nowPlaying, setMusicChoice, setMusicVolume } from '../audio/music';
 
-type Tab = 'today' | 'texts' | 'feed' | 'bank' | 'bucket' | 'notes' | 'system';
+type Tab = 'today' | 'texts' | 'feed' | 'bank' | 'bucket' | 'notes' | 'music' | 'system';
 let tab: Tab = 'today';
 let open = false;
 /** The conversation open in the Texts tab, or null for the list of people. */
@@ -22,6 +24,8 @@ let threadWith: string | null = null;
 const writing = new Set<string>();
 /** Answers queued for later; a toast shows when each one arrives. */
 let pendingReplies: TextMsg[] = [];
+
+bus.on('music', () => { if (open && tab === 'music') render(); });
 
 export function togglePhone() { if (open) closePhone(); else openPhone(); }
 
@@ -119,6 +123,18 @@ function body(): string {
       return `<h3>Bucket list</h3><ul class="bucket">${BUCKET.map((b) => `<li class="${s.bucket[b.id] ? 'done' : ''}">${s.bucket[b.id] ? '☑' : '☐'} ${esc(b.text)}</li>`).join('')}</ul>`;
     case 'notes':
       return `<h3>Notes</h3><ul>${s.notes.map((n) => `<li>${esc(n)}</li>`).join('') || '<li class="muted">Things people tell you end up here.</li>'}</ul>${toldList(s)}`;
+    case 'music': {
+      const p = musicPrefs();
+      const playing = nowPlaying();
+      const opt = (id: string, name: string, sub: string) => `<li class="music-opt ${p.choice === id ? 'on' : ''}" data-music="${id}" role="button" tabindex="0">
+        <b>${p.choice === id ? '▶ ' : ''}${esc(name)}</b><br><span class="muted">${esc(sub)}</span></li>`;
+      return `<h3>Music</h3><p>${playing ? `Now playing: <b>${esc(playing.name)}</b>` : p.choice === 'off' ? 'Music is off.' : 'Click anywhere in the game to start the music.'}</p>
+        <label class="music-vol">Volume <input type="range" id="music-vol" min="0" max="100" value="${Math.round(p.volume * 100)}" /> <span id="music-vol-n">${Math.round(p.volume * 100)}</span></label>
+        <ul>${opt('auto', 'Auto', 'changes with the time of day')}
+        ${TRACKS.map((t) => opt(t.id, t.name, t.mood)).join('')}
+        ${opt('off', 'Off', 'no music')}</ul>
+        <p class="muted">Original music, composed for this game and played live by your browser.</p>`;
+    }
     case 'system': {
       const st = llmStatus();
       const u = s.usage;
@@ -127,7 +143,7 @@ function body(): string {
         <h3>Usage this episode</h3><ul><li>Dialogue (small): ${tok(u.small)}</li><li>Reflection and director (large): ${tok(u.large)}</li><li>Fallbacks to scripts: ${u.fallbacks}</li>
         <li>Total tokens: <b>${(u.small.promptTokens + u.small.completionTokens + u.large.promptTokens + u.large.completionTokens).toLocaleString()}</b></li></ul>
         ${sessionHtml(s)}
-        <h3>Controls</h3><p class="muted">WASD or arrows to walk · click to walk there · E to talk or use · P phone · M map overview · mouse wheel to zoom · Esc to close</p>`;
+        <h3>Controls</h3><p class="muted">WASD or arrows to walk · click to walk there · E to talk or use · T talk to the nearest person · O go to · P phone · M map overview · K auto-park (driving) · mouse wheel to zoom · Esc to close</p>`;
     }
   }
 }
@@ -137,7 +153,7 @@ function render() {
   const s = ctx.state!;
   document.getElementById('phone')?.remove();
   const unread = unreadCount();
-  const tabs: [Tab, string][] = [['today', 'Today'], ['texts', `Texts${unread ? ` (${unread})` : ''}`], ['feed', 'Feed'], ['bank', 'Bank'], ['bucket', 'Bucket'], ['notes', 'Notes'], ['system', 'System']];
+  const tabs: [Tab, string][] = [['today', 'Today'], ['texts', `Texts${unread ? ` (${unread})` : ''}`], ['feed', 'Feed'], ['bank', 'Bank'], ['bucket', 'Bucket'], ['notes', 'Notes'], ['music', '🎵 Music'], ['system', 'System']];
   const next = nextEventMinute(s);
   const panel = el(`<div id="phone" class="phone">
     <div class="ph-top"><b>${fmtTime(s.minute)}</b><span>Day ${s.day}</span><button class="x" aria-label="Close phone">×</button></div>
@@ -148,6 +164,13 @@ function render() {
       <button data-skip="next" ${next === null ? 'disabled' : ''}>${next === null ? 'No events' : `To ${fmtTime(next)}`}</button></div>
   </div>`);
   panel.querySelectorAll<HTMLButtonElement>('nav button').forEach((b) => (b.onclick = () => { tab = b.dataset.tab as Tab; render(); bus.emit('state'); }));
+  panel.querySelectorAll<HTMLElement>('[data-music]').forEach((li) => {
+    const pick = () => { setMusicChoice(li.dataset.music!); render(); };
+    li.onclick = pick;
+    li.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } };
+  });
+  const vol = panel.querySelector<HTMLInputElement>('#music-vol');
+  if (vol) vol.oninput = () => { setMusicVolume(Number(vol.value) / 100); panel.querySelector('#music-vol-n')!.textContent = vol.value; };
   panel.querySelectorAll<HTMLButtonElement>('[data-skip]').forEach((b) => (b.onclick = () => {
     const v = b.dataset.skip!;
     if (v === 'next') { const n = nextEventMinute(s); if (n !== null) skip(n - s.minute); } else skip(Number(v));

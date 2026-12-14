@@ -87,7 +87,7 @@ function render() {
   const panel = el(`<div id="passerby" class="panel dialogue">
     <div class="d-head">
       <div class="portrait" style="background:#6b7280"><span style="background:#c9a27e"></span></div>
-      <div class="who"><b>${esc(c.p.name)}</b> <span class="muted">${esc(c.p.pronouns)} · ${esc(c.p.year)}, ${esc(c.p.major)}</span>
+      <div class="who"><b>${esc(c.p.name)}</b> <span class="muted">${esc(c.p.year)}, ${esc(c.p.major)}</span>
         <div class="relrow"><span class="muted">${esc(c.p.doing)}</span></div></div>
       <div class="d-meta"><span class="chip">${esc(mode)}</span><span class="muted">${fmtTime(s.minute)} · ${PASSERBY_MIN} min per exchange</span>
         <button class="x" aria-label="Leave">×</button></div>

@@ -7,6 +7,7 @@ import './ui/approach';
 import './ui/outing';
 import { showTitle } from './ui/screens';
 import { ctx, bus } from './core';
+import { initMusic } from './audio/music';
 
 async function boot() {
   await refreshStatus();
@@ -19,6 +20,7 @@ async function boot() {
     render: { antialias: true },
   });
   mountHud();
+  initMusic();
   showTitle();
   // Dev-only handle for debugging and automated smoke tests.
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__sim = { ctx, bus, game };

@@ -84,6 +84,8 @@ src/maps/                    talley.ts (three floors), tucker.ts (your residence
                              fountain.ts (dining hall), campus.ts (OSM campus + doors, venues, classes, stops), index.ts
 src/agents/                  runtime.ts (builds snapshots, calls the service), gateway.ts (fetch),
                              schema.ts (second validation), fallback.ts (scripted lines), filter.ts
+src/audio/                   Background music: tracks.ts (original pieces as data, Auto by time of day; pure TS),
+                             music.ts (Web Audio synth player; choice and volume in localStorage, picked in phone > Music)
 src/core.ts                  Current GameState, event bus, local save
 src/game/                    scene.ts (movement, agents, crowd, prompts, chunk streaming, bus riding), render.ts (canvas drawing),
                              traffic.ts (cars, buses and signal timing; pure TS, only simulates cars near the camera),

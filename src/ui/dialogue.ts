@@ -211,7 +211,7 @@ function render() {
   const panel = el(`<div id="dialogue" class="panel dialogue">
     <div class="d-head">
       <div class="portrait" style="background:${def.colors.shirt}"><span style="background:${def.colors.skin}"></span></div>
-      <div class="who"><b>${esc(def.name)}</b> <span class="muted">${esc(def.pronouns)} · ${esc(def.role)}</span>
+      <div class="who"><b>${esc(def.name)}</b> <span class="muted">${esc(def.role)}</span>
         <div class="relrow"><span class="muted">Relationship</span><div class="bar rel"><div style="width:${a.rel}%"></div></div><span>${a.rel}</span>
         <span class="muted">Social battery</span><span class="battery">${battery}</span></div></div>
       <div class="d-meta"><span class="chip">${esc(mode)}</span><span class="muted">${fmtTime(s.minute)} · ${EXCHANGE_MIN} min per exchange</span>
