@@ -5,6 +5,7 @@ import type { Approach } from '../engine/approach';
 import { type AgentTurn, type Allowed, type Reflection, fmtTime } from '../engine/engine';
 import type { GameState } from '../engine/state';
 import type { Passerby } from '../engine/passerby';
+import { OUTING_BY_ID } from '../data/outings';
 import { PASSERBY_LINES } from '../data/passersby';
 
 function pick<T>(arr: T[], seed: number): T {
@@ -43,6 +44,22 @@ export function fallbackTurn(s: GameState, agentId: string, allowed: Allowed, ex
     turn.say = pick(REQUEST_LINES[kind][yes ? 0 : 1], seed);
     turn.action = yes ? 'agree_request' : 'refuse_request'; turn.action_arg = req; turn.relationship_delta = 0;
     return turn;
+  }
+  // Asked to go somewhere together: yes to the best match the engine allows, else not right now
+  if (/\b(together|grab|coffee|milkshake|ice cream|walk|study|hang out|work ?out|gym|tunnel|brickyard|wolf ears)\b/.test(lower)) {
+    const ids = allowed.argsFor.go_together ?? [];
+    if (ids.length) {
+      const words = lower.split(/\W+/).filter((w) => w.length > 3);
+      const score = (oid: string) => words.filter((w) => OUTING_BY_ID[oid].label.toLowerCase().includes(w)).length;
+      const best = ids.slice().sort((a, b) => score(b) - score(a))[0];
+      turn.say = `Sure, let's go. ${OUTING_BY_ID[best].label}?`;
+      turn.action = 'go_together'; turn.action_arg = best;
+      return turn;
+    }
+    if (/\b(together|grab|hang out|walk with|come with)\b/.test(lower)) {
+      turn.say = 'Not right now, sorry. Another time?'; turn.relationship_delta = 0;
+      return turn;
+    }
   }
   if (/\b(bye|later|gotta go|see you)\b/.test(lower)) {
     turn.say = pick(def.leave, seed); turn.action = 'end_conversation'; turn.relationship_delta = 0;

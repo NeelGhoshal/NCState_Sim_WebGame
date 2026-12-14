@@ -354,3 +354,29 @@ def test_passerby_rejects_times_and_bad_output():
 def test_passerby_filters_player_input():
     r = client_with('{"say":"x"}').post("/api/agent/passerby", json={**PASSERBY_REQ, "playerText": "kys"}).json()
     assert r["ok"] and r["filtered"] and r["line"]["say"]
+
+
+def _turn_prompt(req: dict) -> str:
+    seen = {}
+
+    async def chat(messages, tier, max_tokens=500, temperature=0.8):
+        seen["system"] = messages[0]["content"]
+        return ChatResult('{"say":"Sure, let\'s go.","action":"go_together","action_arg":"pcj_coffee"}', "fake", 50, 10)
+
+    seen["r"] = TestClient(create_app(chat=chat, provider_info=INFO)).post("/api/agent/turn", json=req).json()
+    return seen
+
+
+def test_turn_offers_only_possible_outings():
+    req = {**TURN_REQ, "allowed": {"actions": ["none", "go_together"], "argsFor": {"go_together": ["pcj_coffee"]}},
+           "outings": [{"id": "pcj_coffee", "label": "Grab coffee at Port City Java", "minutes": 30}]}
+    seen = _turn_prompt(req)
+    assert '"pcj_coffee": Grab coffee at Port City Java' in seen["system"]
+    assert seen["r"]["turn"]["action"] == "go_together" and seen["r"]["turn"]["action_arg"] == "pcj_coffee"
+
+
+def test_turn_without_outings_says_not_to_suggest_them():
+    seen = _turn_prompt(TURN_REQ)
+    assert "cannot go anywhere or do anything together" in seen["system"]
+    # Not allowed, so the validator drops the action
+    assert seen["r"]["turn"]["action"] == "none"

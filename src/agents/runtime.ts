@@ -21,7 +21,9 @@ import type { Approach } from '../engine/approach';
 import { receiveReply, textPlans, textTimes, thread as textThread } from '../engine/textchat';
 import { agentWhere } from '../engine/schedule';
 import type { TextMsg } from '../engine/state';
-import { blocked } from './filter';
+import { blocked, proposesOuting } from './filter';
+import { OUTING_BY_ID } from '../data/outings';
+import { travelMinutes } from '../engine/outings';
 
 export type Source = 'llm' | 'fallback';
 export interface Line { who: 'player' | 'agent'; text: string }
@@ -67,6 +69,7 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
   const fallback = () => {
     s.usage.fallbacks++;
     const turn = opening ? fallbackOpener(s, id, opening, allowed) : fallbackTurn(s, id, allowed, exchange, playerText);
+    turn.replies = safeReplies(s, id, turn.replies);
     return { turn, source: 'fallback' as Source, warnings: [] };
   };
   if (!opening && blocked(playerText)) {
@@ -95,6 +98,10 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
       const f = FAVOR_BY_ID[fid];
       return { id: fid, label: f.label, ask: f.ask, by: f.to };
     }),
+    outings: (allowed.argsFor.go_together ?? []).map((oid) => {
+      const o = OUTING_BY_ID[oid];
+      return { id: oid, label: o.label, minutes: travelMinutes(s, o) + o.minutes };
+    }),
     request: requestForPrompt(s, id),
     history: history.slice(-12),
     playerText: opening ? '' : playerText,
@@ -105,7 +112,18 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
   const checked = validateTurn(JSON.stringify(r.turn), allowed);
   if (!checked.ok) return fallback();
   if (!checked.value.replies.length) checked.value.replies = def.replies.slice();
+  checked.value.replies = safeReplies(s, id, checked.value.replies);
   return { turn: checked.value, source: 'llm', warnings: [...r.warnings, ...checked.warnings] };
+}
+
+/**
+ * Reply chips the player may click. When going somewhere together is not possible right now
+ * (src/engine/outings.ts), chips that propose it are dropped, so the conversation never offers it.
+ */
+export function safeReplies(s: GameState, id: string, replies: string[]): string[] {
+  if (allowedActions(s, id).actions.includes('go_together')) return replies;
+  const kept = replies.filter((r) => !proposesOuting(r));
+  return kept.length ? kept : ['Tell me more.', 'How is your day going?', 'I should get going.'];
 }
 
 export async function reflect(s: GameState, id: string): Promise<{ r: Reflection; source: Source }> {

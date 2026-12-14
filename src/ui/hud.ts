@@ -1,5 +1,7 @@
 import { ctx, bus } from '../core';
 import { fmtTime, fmtMoney, upcoming } from '../engine/engine';
+import { OUTING_BY_ID } from '../data/outings';
+import { AGENT_BY_ID } from '../data/agents';
 import { zoneAt } from '../engine/types';
 import { MAPS } from '../maps/index';
 import { llmStatus } from '../agents/gateway';
@@ -29,6 +31,7 @@ export function mountHud() {
   });
   bus.on('driving', (on: boolean) => { driving = on; render(); });
   bus.on('state', render);
+  bus.on('outing', render);
   bus.on('map', render);
   bus.on('prompt', (text: string | null) => {
     prompt.hidden = !text || !!ctx.modal;
@@ -54,6 +57,8 @@ function render() {
       ${bar('Stress', s.stress, 'stress', true)}
       <div class="money"><span>${fmtMoney(s.money)}</span><span>${s.swipes} swipes</span><span>Knowledge ${Math.round(s.knowledge)}</span></div>
       ${next ? `<div class="next">Next: <b>${fmtTime(next.minute)}</b> ${esc(next.label)}</div>` : ''}
+      ${s.outing ? `<div class="outing-row">🚶 With <b>${esc(AGENT_BY_ID[s.outing.agent].name.split(' ')[0])}</b>: ${esc(OUTING_BY_ID[s.outing.id].label)}
+        <span class="muted">· go by ${fmtTime(s.outing.deadline % 1440)}</span> <button id="outing-cancel">Cancel</button></div>` : ''}
     </div>
     <div class="hud-right">
       <span class="chip ${llmStatus().configured ? 'ok' : ''}">${llmStatus().configured ? `AI · ${esc(llmStatus().provider!)}` : 'Scripted'}</span>
@@ -64,6 +69,8 @@ function render() {
     ${map.credit ? `<a class="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">${esc(map.credit)}</a>` : ''}`;
   hud.querySelector<HTMLButtonElement>('#phone-btn')!.onclick = () => bus.emit('phone');
   hud.querySelector<HTMLButtonElement>('#goto-btn')!.onclick = () => bus.emit('goto');
+  const cancel = hud.querySelector<HTMLButtonElement>('#outing-cancel');
+  if (cancel) cancel.onclick = () => bus.emit('outing:cancel');
   const park = hud.querySelector<HTMLButtonElement>('#park-btn');
   if (park) park.onclick = () => bus.emit('autopark');
 }

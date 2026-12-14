@@ -183,3 +183,6 @@ code { font-family: ui-monospace, monospace; background: rgba(255,255,255,0.08);
 .phone h3 .back { padding: 0 8px; margin-right: 4px; }
 .phone form.text-send { display: flex; gap: 6px; }
 .phone form.text-send input { flex: 1; min-width: 0; }
+.outing-row { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.12); font-size: 12px; line-height: 1.5; }
+.outing-row button { margin-left: 4px; padding: 1px 8px; font-size: 11px; }
+.invite.outing { border-left-color: #4da3ff; }

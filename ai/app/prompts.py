@@ -52,6 +52,7 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
         f'You may give the player {req.gift.label} (action give, arg "{req.gift.id}").' if req.gift else "",
         (f"Favors you could ask of the player (action ask_favor, only if it fits and you would really ask them):\n{favors}\n"
          "Asking is all you do: the game decides whether it happens and what it is worth.") if favors else "",
+        outing_block(req),
         request_block(req),
         "You cannot give money, grades, or anything not listed. Do not invent events that already happened.",
         'Reply ONLY with a JSON object: {"say": string, "action": string, "action_arg": string, '
@@ -69,6 +70,21 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
     user = (f"Conversation so far:\n{transcript}\n\n" if transcript else "") + \
         f'{p.name} says: "{req.playerText}"\n\nRespond as {first} with the JSON object only.'
     return [{"role": "system", "content": "\n\n".join(x for x in parts if x)}, {"role": "user", "content": user}]
+
+
+def outing_block(req: TurnRequest) -> str:
+    """Going somewhere together right now: only what the game says is possible, or nothing at all."""
+    if req.request is not None:
+        return ""
+    if req.outings:
+        options = "\n".join(f'  - "{o.id}": {o.label} (about {o.minutes} min in all)' for o in req.outings)
+        return ("Things you and the player could go and do together right now (action go_together, arg the id). "
+                "Suggest one only if it fits the moment, or take it when the player asks to do that; the game handles "
+                "walking there. Do not suggest or agree to any other outing or activity together now:\n" + options)
+    return ("You cannot go anywhere or do anything together with the player right now: no time, or nothing that fits. "
+            "Do not suggest or agree to walking somewhere together, getting food or coffee together, studying together, "
+            "or any other activity together now, and none of your suggested replies may propose one. If the player asks, "
+            "say not right now, with a reason that fits who you are.")
 
 
 def request_block(req: TurnRequest) -> str:
@@ -216,7 +232,8 @@ def passerby_messages(req: PasserbyRequest) -> list[dict]:
             + (f"The conversation so far:\n{transcript}\n\n" if transcript else "")
             + f"{now}\n{end}\n\n"
             "Rules: talk like a real student, casual, one to three sentences, under 45 words. You cannot invite them "
-            "anywhere, make plans, give them anything, or mention a clock time. Refer to real people only by role "
+            "anywhere, suggest going somewhere or doing something together, make plans, give them anything, or mention "
+            "a clock time. Refer to real people only by role "
             "(a professor, the coach), never by name.\n"
             'Return {"say": string, "replies": [up to 3 short things the player might say next]}.'},
     ]

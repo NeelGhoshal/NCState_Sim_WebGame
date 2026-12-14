@@ -88,6 +88,13 @@ class Opening(BaseModel):
     about: str = Field(max_length=400)
 
 
+class OutingOption(BaseModel):
+    """Something the engine says the character and the player could go and do together right now."""
+    id: str = Field(max_length=40)
+    label: str = Field(max_length=120)
+    minutes: int = 0  # walk there and back, plus the time there
+
+
 class TurnRequest(BaseModel):
     university: str
     day: int
@@ -99,6 +106,7 @@ class TurnRequest(BaseModel):
     facts: list[FactOption] = []
     gift: GiftOption | None = None
     favors: list[FavorOption] = []
+    outings: list[OutingOption] = Field(default=[], max_length=10)
     request: RequestOption | None = None
     history: list[Line] = []
     playerText: str = Field(max_length=300)

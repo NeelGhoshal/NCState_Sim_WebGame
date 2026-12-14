@@ -14,6 +14,8 @@ import { factsKnownBy, gossipTick, learnFact } from './rumors';
 import { FAVOR_BY_ID, askFavor, closeDayFavors, completeFavor, favorBlocker, favorTick, offerableFavors, sendText } from './favors';
 import { openRequest, requestActions, settleRequest } from './persuade';
 import { voteTick } from './votes';
+import { OUTING_BY_ID } from '../data/outings';
+import { offerOuting, outingOptions } from './outings';
 
 export { type Ev, type Result, addMemory, changeRel, clamp, logEvent } from './util';
 
@@ -378,6 +380,11 @@ export function redLightTicket(s: GameState): Result {
 // ---------------------------------------------------------------- conversations
 
 export function agentHere(s: GameState, id: string): { pos: Pt; activity: string; endsAt: number } | null {
+  // Out with you: they are wherever you are
+  if (s.outing?.agent === id) {
+    const o = OUTING_BY_ID[s.outing.id];
+    return { pos: { x: s.x, y: s.y }, activity: `walking with you: ${o.label.toLowerCase()}`, endsAt: s.minute + 60 };
+  }
   const where = agentWhere(AGENT_BY_ID[id], s.day, s.minute);
   if (!where || where.entry.mapId !== s.mapId || !where.entry.spot) return null;
   const pos = MAPS[s.mapId].spots[where.entry.spot];
@@ -432,6 +439,9 @@ export function allowedActions(s: GameState, id: string): Allowed {
   if (def.gift && a.giftDay !== s.day) { actions.push('give'); argsFor.give = [def.gift.id]; }
   const favors = offerableFavors(s, id);
   if (favors.length) { actions.push('ask_favor'); argsFor.ask_favor = favors; }
+  // Going somewhere together now: only what is possible (src/engine/outings.ts)
+  const outings = s.outingOffer ? [] : outingOptions(s, id);
+  if (outings.length) { actions.push('go_together'); argsFor.go_together = outings; }
   return { actions, argsFor };
 }
 
@@ -492,6 +502,8 @@ export function applyAgentTurn(s: GameState, id: string, turn: AgentTurn): Appli
     s.hunger = clamp(s.hunger + def.gift.hunger, 0, 100);
     s.stress = clamp(s.stress + def.gift.stress, 0, 100);
     out.notes.push(`${def.name.split(' ')[0]} gave you ${def.gift.label}.`);
+  } else if (turn.action === 'go_together') {
+    out.notes.push(offerOuting(s, id, arg));
   }
   return out;
 }
@@ -562,6 +574,8 @@ export function sleep(s: GameState, passedOut = false): { hours: number } {
   if (passedOut) { s.energy = clamp(s.energy - 10, 0, 100); s.stress = clamp(s.stress + 10, 0, 100); }
   s.hunger = clamp(s.hunger + hours * 2, 0, 100);
   closeDayFavors(s);
+  s.outing = null;
+  s.outingOffer = null;
   logEvent(s, passedOut ? `Crashed at 2 AM (${hours} hours of sleep)` : `Slept ${hours} hours`);
   for (const id of Object.keys(s.agents)) {
     const def = AGENT_BY_ID[id];

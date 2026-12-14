@@ -23,6 +23,13 @@ export interface TurnSnap {
   favors: Record<string, { status: string; until?: number }>;
   /** Requests, including whether the engine allowed a yes (RequestState in persuade.ts). */
   requests: Record<string, unknown>;
+  /**
+   * What decides whether an outing is possible (src/engine/outings.ts): where you are, your money,
+   * classes attended, and any outing under way or offered. Missing in sessions recorded before
+   * outings existed; those replay with outings off, as they were played.
+   */
+  place?: { mapId: string; x: number; y: number; money: number; classAttended: Record<string, boolean>;
+    outing: unknown; outingOffer: unknown; outingsDone: Record<string, number> };
 }
 
 /** What a turn changed, compared on replay. */

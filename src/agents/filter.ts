@@ -8,3 +8,9 @@ const BLOCKED = [
 export function blocked(text: string): boolean {
   return BLOCKED.some((re) => re.test(text));
 }
+
+/** Whether a line proposes going somewhere or doing something together (for hiding such reply chips). */
+export function proposesOuting(text: string): boolean {
+  return /\b(together|grab (some )?(food|coffee|lunch|dinner|a bite|ice cream)|walk with|come with|hang out|work out with|wanna go|want to go|let'?s go)\b/i.test(text);
+}
+

@@ -63,6 +63,7 @@ src/data/classes.ts          The player's classes: building, MWF 50-min or TTh 7
 src/data/agents.ts           Persona cards, schedules, invitations, scripted lines
 src/data/votes.ts            Club votes: options, voters (characters and offscreen members), preferences, effects
 src/data/passersby.ts        What a passerby can be (first names, years, majors, what they are doing), scripted lines
+src/data/outings.ts          Outings: place, time there, cost, effects, which characters they fit
 src/engine/                  Pure TypeScript. No DOM, no Phaser, no network.
   state.ts, engine.ts        GameState; clock, meters, actions, dialogue rules, invitations, sleep
   schedule.ts, grid.ts       Agent locations by time; pathfinding
@@ -72,6 +73,7 @@ src/engine/                  Pure TypeScript. No DOM, no Phaser, no network.
   approach.ts                Characters who walk up and speak first: who, when, why, cooldowns
   textchat.ts                Texting characters back: limits, cost, reply timing, capped effect
   passerby.ts                Passersby: stable invented people from the crowd; a chat only costs time
+  outings.ts                 Going somewhere with a character (a small mission): what is possible now, start, arrive, cancel
   memory.ts                  Which memories a character brings to a conversation
   persuade.ts                Requests the player makes (extension, rain check, notes): what is possible, capped odds, effects
   votes.ts                   Offscreen club votes: ballots from rules and lobbying, tally, feed, follow-up effect

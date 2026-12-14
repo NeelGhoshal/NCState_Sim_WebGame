@@ -1,4 +1,5 @@
 import { AGENTS, ALL_FAVORS, ALL_INVITES } from '../data/agents';
+import type { OutingState } from './outings';
 import { START } from '../maps/index';
 import type { RequestState } from './persuade';
 import { type VoteState, newVotes } from './votes';
@@ -109,6 +110,12 @@ export interface GameState {
   votes: Record<string, VoteState>;
   /** When a character last walked up to the player, in minutes since day 0 (src/engine/approach.ts). */
   approachAt?: number;
+  /** The outing under way: you and a character walking somewhere together (src/engine/outings.ts). */
+  outing: OutingState | null;
+  /** An outing a character is up for, waiting on your answer in the conversation. */
+  outingOffer: { agent: string; id: string } | null;
+  /** The day you last went out with each character (one outing each a day). */
+  outingsDone: Record<string, number>;
   /** What the agents did this episode, for export and replay tests (src/engine/session.ts). */
   session: SessionRecord;
   usage: Usage;
@@ -123,6 +130,7 @@ export function newGame(setup: PlayerSetup): GameState {
   return {
     version: 1,
     setup,
+    outing: null, outingOffer: null, outingsDone: {},
     day: 1, minute: START_MINUTE, walkFrac: 0,
     mapId: START.mapId, x: START.x, y: START.y, car: { ...START.car },
     energy: 85, hunger: 30, stress: 20, money: b.money, swipes: b.swipes,
@@ -152,6 +160,9 @@ export function validTraits(t: Traits): boolean {
 /** Fills fields added since a save was written, so old saves keep loading. */
 export function migrate(s: GameState): GameState {
   s.knownFacts ??= [];
+  s.outing ??= null;
+  s.outingOffer ??= null;
+  s.outingsDone ??= {};
   s.car ??= { ...START.car };
   s.rumors ??= [];
   s.favors ??= {};

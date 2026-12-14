@@ -83,7 +83,7 @@ export function nextApproach(s: GameState): Approach | null {
   const me = { x: s.x, y: s.y };
   const near = AGENTS
     .map((def) => ({ id: def.id, here: agentHere(s, def.id) }))
-    .filter((c) => c.here && cheb(c.here.pos, me) <= APPROACH.range)
+    .filter((c) => c.here && c.id !== s.outing?.agent && cheb(c.here.pos, me) <= APPROACH.range)
     .sort((p, q) => cheb(p.here!.pos, me) - cheb(q.here!.pos, me));
   for (const c of near) {
     const ap = approachReason(s, c.id);

@@ -10,6 +10,7 @@ export interface SchedEntry {
   activity: string;
   days?: number[];      // day-specific entries win over everyday ones
   feed?: string;        // posted to the phone feed when this entry starts
+  fixed?: boolean;      // working or hosting: cannot leave for an outing (src/engine/outings.ts)
 }
 
 export interface InviteDef {
@@ -139,7 +140,7 @@ export const AGENTS: AgentDef[] = [
       { from: h(13, 30), to: h(15), mapId: null, activity: 'in calculus' },
       { from: h(15), to: h(18), mapId: 'talley3', spot: 'f3.lounge.desk', activity: 'studying in the third-floor study lounge', feed: 'Third floor study lounge, window seat secured.' },
       { from: h(18), to: h(19), mapId: 'talley2', spot: 'f2.w3.a', activity: 'having dinner in a booth' },
-      { from: h(18), to: h(19), mapId: 'talley2', spot: 'f2.tuffys.line', activity: "waiting for you at Tuffy's Diner", days: [2] },
+      { from: h(18), to: h(19), mapId: 'talley2', spot: 'f2.tuffys.line', activity: "waiting for you at Tuffy's Diner", days: [2], fixed: true },
       { from: h(19), to: h(22), mapId: 'talley1', spot: 'f1.lounge.sofa', activity: 'hanging out in the first-floor lounge' },
       { from: h(22), to: h(23), mapId: 'tucker', spot: 'tk.kitchen', activity: 'making tea in the Tucker Hall kitchen' },
       { from: h(23), to: h(26), mapId: 'tucker', spot: 'tk.maya.desk', activity: 'back in your room at Tucker Hall' },
@@ -205,12 +206,12 @@ export const AGENTS: AgentDef[] = [
       { id: 'jordan_funding', text: `${N.club} needs more active members to keep its funding tier.`, spread: 0.9 },
     ],
     schedule: [
-      { from: h(9), to: h(11, 30), mapId: 'campus', spot: 'c.brickyard', activity: `tabling for ${N.club} in the Brickyard`, feed: `Tabling in the Brickyard! Come say hi, we have stickers.` },
+      { from: h(9), to: h(11, 30), mapId: 'campus', spot: 'c.brickyard', activity: `tabling for ${N.club} in the Brickyard`, fixed: true, feed: `Tabling in the Brickyard! Come say hi, we have stickers.` },
       { from: h(11, 30), to: h(13), mapId: 'talley2', spot: 'f2.m2.a', activity: 'eating lunch and sketching a robot arm' },
       { from: h(13), to: h(17, 30), mapId: null, activity: 'in engineering classes on Centennial' },
-      { from: h(17, 30), to: h(19, 30), mapId: 'talley3', spot: 'f3.club', activity: `running the ${N.club} club room` },
+      { from: h(17, 30), to: h(19, 30), mapId: 'talley3', spot: 'f3.club', activity: `running the ${N.club} club room`, fixed: true },
       { from: h(19, 30), to: h(22), mapId: 'talley1', spot: 'f1.s6.a', activity: 'fixing a printer part in a booth' },
-      { from: h(20), to: h(21, 30), mapId: 'talley3', spot: 'f3.club', activity: 'running build night', days: [3] },
+      { from: h(20), to: h(21, 30), mapId: 'talley3', spot: 'f3.club', activity: 'running build night', days: [3], fixed: true },
     ],
     invites: [
       {
@@ -349,7 +350,7 @@ export const AGENTS: AgentDef[] = [
       { id: 'sam_ears', text: 'If you whisper into the Wolf Ears in the Court of North Carolina, someone at the other ear hears you perfectly.' },
     ],
     gift: { id: 'cookie', label: 'a free day-old cookie', energy: 4, hunger: -8, stress: -3 },
-    schedule: [{ from: h(7), to: h(15), mapId: 'talley1', spot: 'f1.pcj.staff', activity: `working the counter at ${T.pcj}` }],
+    schedule: [{ from: h(7), to: h(15), mapId: 'talley1', spot: 'f1.pcj.staff', activity: `working the counter at ${T.pcj}`, fixed: true }],
     invites: [],
     startRel: 45,
     startNote: 'A customer.',
@@ -380,7 +381,7 @@ export const AGENTS: AgentDef[] = [
       { id: 'walt_bus', text: `The ${N.bus.name} stops on Cates Avenue right outside ${N.bldg.talley}, and it is free.` },
       { id: 'walt_stewart', text: `${T.stewart} on the second floor shows free movies some weekend nights.` },
     ],
-    schedule: [{ from: h(8), to: h(20), mapId: 'talley1', spot: 'f1.info.staff', activity: 'staffing the information desk' }],
+    schedule: [{ from: h(8), to: h(20), mapId: 'talley1', spot: 'f1.info.staff', activity: 'staffing the information desk', fixed: true }],
     invites: [],
     startRel: 50,
     startNote: 'A student asking for directions.',

@@ -109,6 +109,8 @@ export class WorldScene extends Phaser.Scene {
   private ticketAt = -99;
   /** When the HUD was last told about a move made at speed (driving, riding); see moved(). */
   private hudAt = 0;
+  /** The tile you were on before this one: where a character walking with you heads (an outing). */
+  private trail: Pt | null = null;
   /** Camera look-ahead while driving (pixels), eased so it never jumps. */
   private lead = { x: 0, y: 0 };
 
@@ -229,6 +231,7 @@ export class WorldScene extends Phaser.Scene {
     this.player.img.setDepth(500);
     this.placePlayer(s.x, s.y);
     this.canDrive = drivable(this.map);
+    this.trail = null;
     if (this.driving) this.leaveWheel();
 
     for (const a of this.agents.values()) { a.img.destroy(); a.label?.destroy(); }
@@ -575,6 +578,7 @@ export class WorldScene extends Phaser.Scene {
     // Onto a new tile: doors, the HUD, arriving
     const tx = Math.floor(this.pos.x), ty = Math.floor(this.pos.y);
     if (tx !== s.x || ty !== s.y) {
+      this.trail = { x: s.x, y: s.y };
       s.x = tx; s.y = ty; p.x = tx; p.y = ty;
       const portal = this.map.portals.find((q) => q.x === tx && q.y === ty);
       if (portal) {
@@ -946,8 +950,12 @@ export class WorldScene extends Phaser.Scene {
         if (a.visible) { a.visible = false; a.img.setVisible(false); a.label?.setVisible(false); a.path = []; }
         continue;
       }
-      const goal = here.pos;
-      if (!a.visible || snap) {
+      // Out with you: they walk a step behind, at your pace, and catch up if left far behind
+      const companion = s.outing?.agent === def.id;
+      a.speed = companion ? this.player.speed * 1.05 : 3;
+      const goal = companion && this.trail ? this.trail : here.pos;
+      const jump = snap || (companion && a.visible && Math.max(Math.abs(a.x - goal.x), Math.abs(a.y - goal.y)) > 8);
+      if (!a.visible || jump) {
         a.visible = true; a.x = goal.x; a.y = goal.y; a.path = []; a.t = 0;
         a.img.setVisible(true).setPosition(goal.x * TS + TS / 2, goal.y * TS + TS / 2);
         a.label?.setVisible(true);

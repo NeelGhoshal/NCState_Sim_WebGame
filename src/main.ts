@@ -4,6 +4,7 @@ import { WorldScene } from './game/scene';
 import { refreshStatus } from './agents/gateway';
 import { mountHud } from './ui/hud';
 import './ui/approach';
+import './ui/outing';
 import { showTitle } from './ui/screens';
 import { ctx, bus } from './core';
 

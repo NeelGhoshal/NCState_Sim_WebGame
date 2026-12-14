@@ -23,6 +23,10 @@ export function snapTurn(s: GameState, id: string): TurnSnap {
       const { label: _l, ask: _a, ...rest } = r;
       return [k, rest];
     })),
+    place: {
+      mapId: s.mapId, x: s.x, y: s.y, money: s.money, classAttended: { ...s.classAttended },
+      outing: clone(s.outing), outingOffer: clone(s.outingOffer), outingsDone: { ...s.outingsDone },
+    },
   };
 }
 
@@ -65,6 +69,14 @@ export function restoreTurn(setup: PlayerSetup, e: TurnEntry): GameState {
   for (const [k, st] of Object.entries(p.invites)) if (s.invites[k]) s.invites[k].status = st as GameState['invites'][string]['status'];
   for (const [k, v] of Object.entries(p.favors)) if (s.favors[k]) s.favors[k] = clone(v) as GameState['favors'][string];
   s.requests = Object.fromEntries(Object.entries(clone(p.requests) as Record<string, RequestState>).map(([k, r]) => [k, { ...r, label: r.label ?? '', ask: r.ask ?? '' }]));
+  if (p.place) {
+    const q = clone(p.place);
+    Object.assign(s, { mapId: q.mapId, x: q.x, y: q.y, money: q.money, classAttended: q.classAttended,
+      outing: q.outing as GameState['outing'], outingOffer: q.outingOffer as GameState['outingOffer'], outingsDone: q.outingsDone });
+  } else {
+    // Recorded before outings existed: none were possible then
+    s.outingsDone = Object.fromEntries(Object.keys(s.agents).map((id) => [id, p.day]));
+  }
   return s;
 }
 

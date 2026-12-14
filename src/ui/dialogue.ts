@@ -7,9 +7,11 @@ import { lobby, lobbyable, optionLabel } from '../engine/votes';
 import { applyRecorded } from '../engine/replay';
 import type { Approach } from '../engine/approach';
 import {
-  talkCheck, startConversation, spendExchange, respondInvite, doFavor, fmtTime, EXCHANGE_MIN,
+  talkCheck, startConversation, spendExchange, respondInvite, doFavor, fmtMoney, fmtTime, EXCHANGE_MIN,
 } from '../engine/engine';
-import { dialogueTurn, type Line, type Source } from '../agents/runtime';
+import { dialogueTurn, safeReplies, type Line, type Source } from '../agents/runtime';
+import { OUTING_BY_ID } from '../data/outings';
+import { outingTarget, respondOuting, travelMinutes } from '../engine/outings';
 import { fallbackGreeting } from '../agents/fallback';
 import { llmStatus } from '../agents/gateway';
 import { el, esc, root, setModal, toast } from './dom';
@@ -44,7 +46,7 @@ export function openDialogue(id: string, opening?: Approach) {
   const def = AGENT_BY_ID[id];
   conv = {
     id, lines: opening ? [] : [{ who: 'agent', text: fallbackGreeting(s, id) }], exchange: 0, busy: false,
-    replies: def.replies.slice(), over: false, lastSource: null, telling: false, asking: false, draft: '',
+    replies: safeReplies(s, id, def.replies.slice()), over: false, lastSource: null, telling: false, asking: false, draft: '',
   };
   setModal('dialogue', true);
   render();
@@ -65,7 +67,7 @@ async function speakFirst(c: Conv, ap: Approach) {
   const applied = applyRecorded(s, c.id, turn, { source, exchange: 0, warnings });
   c.lines.push({ who: 'agent', text: turn.say });
   for (const n of applied.notes) c.lines.push({ who: 'system', text: n });
-  c.replies = turn.replies.length ? turn.replies : AGENT_BY_ID[c.id].replies.slice();
+  c.replies = safeReplies(s, c.id, turn.replies.length ? turn.replies : AGENT_BY_ID[c.id].replies.slice());
   c.busy = false;
   if (applied.end) c.over = true;
   save();
@@ -77,6 +79,8 @@ export function closeDialogue() {
   if (!conv) return;
   // A request left unanswered (they had to leave) lapses, so it can be asked another time.
   if (ctx.state) dropOpenRequests(ctx.state, conv.id);
+  // So does an outing they were up for that you never answered
+  if (ctx.state?.outingOffer?.agent === conv.id) ctx.state.outingOffer = null;
   conv = null;
   document.getElementById('dialogue')?.remove();
   setModal('dialogue', false);
@@ -157,7 +161,7 @@ async function send(text: string, note?: string) {
   const applied = applyRecorded(s, c.id, turn, { source, exchange: c.exchange - 1, warnings });
   c.lines.push({ who: 'agent', text: turn.say });
   for (const n of applied.notes) c.lines.push({ who: 'system', text: n });
-  c.replies = turn.replies.length ? turn.replies : def.replies.slice();
+  c.replies = safeReplies(s, c.id, turn.replies.length ? turn.replies : def.replies.slice());
   c.busy = false;
 
   const left = talkCheck(s, c.id);
@@ -233,6 +237,25 @@ function render() {
       <span><button class="yes">Accept</button><button class="no">Decline</button></span></div>`);
     card.querySelector<HTMLButtonElement>('.yes')!.onclick = () => { c.lines.push({ who: 'system', text: respondInvite(s, i.id, true) }); save(); render(); bus.emit('state'); };
     card.querySelector<HTMLButtonElement>('.no')!.onclick = () => { c.lines.push({ who: 'system', text: respondInvite(s, i.id, false) }); save(); render(); bus.emit('state'); };
+    inv.appendChild(card);
+  }
+
+  // Going somewhere together now: accepting starts the walk (src/engine/outings.ts)
+  const off = s.outingOffer;
+  if (off && off.agent === c.id) {
+    const o = OUTING_BY_ID[off.id];
+    const card = el(`<div class="invite outing"><span>🚶 <b>${esc(o.label)}</b> · about ${travelMinutes(s, o) + o.minutes} min${o.cost ? ` · ${fmtMoney(o.cost)}` : ''}</span>
+      <span><button class="yes" ${c.busy ? 'disabled' : ''}>Let's go</button><button class="no" ${c.busy ? 'disabled' : ''}>Not now</button></span></div>`);
+    card.querySelector<HTMLButtonElement>('.yes')!.onclick = () => {
+      const r = respondOuting(s, true);
+      if (!r.ok) { c.lines.push({ who: 'system', text: r.msg }); save(); render(); return; }
+      const t = outingTarget(o)!;
+      closeDialogue();
+      toast(r.msg, 'ok');
+      bus.emit('objective', { label: `${o.place.name} with ${def.name.split(' ')[0]}`, ...t });
+      bus.emit('outing');
+    };
+    card.querySelector<HTMLButtonElement>('.no')!.onclick = () => { c.lines.push({ who: 'system', text: respondOuting(s, false).msg }); save(); render(); bus.emit('state'); };
     inv.appendChild(card);
   }
 
