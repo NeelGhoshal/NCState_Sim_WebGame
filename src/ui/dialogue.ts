@@ -25,6 +25,8 @@ interface Conv {
   lastSource: Source | null;
   telling: boolean;
   asking: boolean;
+  /** What you are typing; kept across redraws, and while they are still answering. */
+  draft: string;
 }
 
 let conv: Conv | null = null;
@@ -42,7 +44,7 @@ export function openDialogue(id: string, opening?: Approach) {
   const def = AGENT_BY_ID[id];
   conv = {
     id, lines: opening ? [] : [{ who: 'agent', text: fallbackGreeting(s, id) }], exchange: 0, busy: false,
-    replies: def.replies.slice(), over: false, lastSource: null, telling: false, asking: false,
+    replies: def.replies.slice(), over: false, lastSource: null, telling: false, asking: false, draft: '',
   };
   setModal('dialogue', true);
   render();
@@ -138,6 +140,7 @@ async function send(text: string, note?: string) {
     c.over = true; render(); return;
   }
   const history = dialogueLines();
+  c.draft = '';
   c.lines.push({ who: 'player', text });
   if (note) c.lines.push({ who: 'system', text: note });
   handleEvents(spendExchange(s, c.id));
@@ -196,6 +199,8 @@ function render() {
   const c = conv;
   const def = AGENT_BY_ID[c.id];
   const a = s.agents[c.id];
+  // Were you typing? (checked before the old panel goes)
+  const hadFocus = document.activeElement instanceof HTMLInputElement && !!document.activeElement.closest('#dialogue form.say');
   document.getElementById('dialogue')?.remove();
   const mode = llmStatus().configured ? (c.lastSource === 'fallback' ? 'scripted fallback' : `AI · ${llmStatus().provider}`) : 'scripted';
   const battery = Array.from({ length: def.battery }, (_, i) => `<i class="${i < a.battery ? 'on' : ''}"></i>`).join('');
@@ -212,7 +217,7 @@ function render() {
     <div class="invites"></div>
     <div class="replies"></div>
     <div class="tell"></div>
-    <form class="say"><input maxlength="300" placeholder="${c.over ? 'The conversation is over.' : 'Say something…'}" ${c.over || c.busy ? 'disabled' : ''}/>
+    <form class="say"><input maxlength="300" placeholder="${c.over ? 'The conversation is over.' : c.busy ? `${esc(def.name.split(' ')[0])} is answering… you can type your reply` : 'Say something…'}" ${c.over ? 'disabled' : ''}/>
       <button ${c.over || c.busy ? 'disabled' : ''}>Say</button><button type="button" class="leave">Leave</button></form>
   </div>`);
   const tr = panel.querySelector('.transcript')!;
@@ -302,14 +307,21 @@ function render() {
 
   const form = panel.querySelector<HTMLFormElement>('form')!;
   const input = form.querySelector('input')!;
-  form.onsubmit = (e) => { e.preventDefault(); void send(input.value); };
+  // Typing never waits for them: the draft is kept while they answer, and across redraws
+  input.value = c.draft;
+  input.addEventListener('input', () => { c.draft = input.value; });
+  form.onsubmit = (e) => { e.preventDefault(); if (!c.busy) void send(input.value); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDialogue(); e.stopPropagation(); });
   panel.querySelector<HTMLButtonElement>('.leave')!.onclick = closeDialogue;
   panel.querySelector<HTMLButtonElement>('.x')!.onclick = closeDialogue;
   root().appendChild(panel);
   tr.scrollTop = tr.scrollHeight;
   // Focus after the key that opened the dialogue has finished, so "E" is not typed into the box.
-  if (!c.over && !c.busy) setTimeout(() => { if (conv === c) input.focus(); }, 120);
+  // A redraw while you were typing keeps the focus and the caret where they were.
+  if (!c.over) {
+    if (hadFocus) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+    else setTimeout(() => { if (conv === c && document.activeElement !== input) input.focus(); }, 120);
+  }
 }
 
 window.addEventListener('keydown', (e) => {
