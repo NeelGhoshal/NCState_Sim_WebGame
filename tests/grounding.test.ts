@@ -1,7 +1,7 @@
 // Conversation accuracy: a turn must match what is true (the engine's facts) and what it says.
 // Mirrors ground_turn in ai/app/validate.py (tested in ai/tests/test_service.py).
 import { describe, expect, it } from 'vitest';
-import { groundTurn, mentions, topUpReplies, type Grounding } from '../src/agents/schema';
+import { earlierTopic, groundTurn, mentions, topUpReplies, type Grounding } from '../src/agents/schema';
 import { turnContext } from '../src/agents/runtime';
 import { newGame } from '../src/engine/state';
 import type { AgentTurn } from '../src/engine/engine';
@@ -66,4 +66,23 @@ describe('grounding a turn', () => {
     expect(c.some((l) => /quiz/i.test(l))).toBe(true);
     expect(c.some((l) => /^At 9:30 AM you will be/.test(l))).toBe(true);
   });
+
+  it('offers more chips as the conversation goes on, drawn from it, never repeating the last ones', () => {
+    const earlier = ['what is this table for?', 'This is Pack Makers, the campus makers club. We build robots.'];
+    const five = topUpReplies(['Can I see one?'], 'We meet tonight in Talley.', ['what is this table for?'], { count: 5, earlier, skip: ['Jordan', 'Alex'] });
+    expect(five).toHaveLength(5);
+    expect(five.some((r) => r.includes('Pack Makers'))).toBe(true);
+    const shown = ['Oh, really? Tell me more.'];
+    expect(topUpReplies([], 'Nice.', [], { count: 4, shown })).not.toContain('Oh, really? Tell me more.');
+    // The model's chips are kept up to the count; ones just shown are dropped
+    const r = groundTurn(turn({ say: 'Rough day?', replies: ['a', 'b', 'c', 'd', 'e'] }), g({ count: 4, shown: ['b'] }));
+    expect(r.ok && r.value.replies).toEqual(['a', 'c', 'd', 'e']);
+  });
+
+  it('finds something named earlier, not in the latest line or a name', () => {
+    expect(earlierTopic(['I love Port City Java.'], 'Want coffee?', [])).toBe('Port City Java');
+    expect(earlierTopic(['I love Port City Java.'], 'Port City Java is great.', [])).toBe(null);
+    expect(earlierTopic(['We fixed the printer yesterday.'], 'Cool.', [])).toBe('the printer');
+  });
 });
+

@@ -436,3 +436,12 @@ def test_turn_rejects_a_weekday_the_game_did_not_give():
     r = _ground({"say": "Come by!", "replies": ["See you Friday!", "See you tonight!"]}, **ctx)["r"]
     assert r["turn"]["replies"] == ["See you tonight!"]
 
+
+def test_turn_asks_for_more_replies_later_and_skips_the_last_ones():
+    seen = _ground({"say": "Rough day?", "replies": ["a", "b", "c", "d", "e", "f"]}, replyCount=5, shown=["b"])
+    assert 'exactly 5 different things' in seen["system"] and "picks up something said earlier" in seen["system"]
+    assert '"b"' in seen["system"]
+    assert seen["r"]["turn"]["replies"] == ["a", "c", "d", "e", "f"]
+    first = _ground({"say": "Hi."})
+    assert "exactly 3 different things" in first["system"] and "picks up something said earlier" not in first["system"]
+

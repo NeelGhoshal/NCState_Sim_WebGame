@@ -45,7 +45,7 @@ export function validateTurn(raw: string, allowed: Allowed): Checked<AgentTurn> 
   const rd = Number(obj.relationship_delta);
   const relationship_delta = Number.isFinite(rd) ? Math.max(-3, Math.min(3, Math.round(rd))) : 0;
   const replies = Array.isArray(obj.replies)
-    ? obj.replies.map((r) => str(r, 90)).filter(Boolean).slice(0, 3)
+    ? obj.replies.map((r) => str(r, 90)).filter(Boolean).slice(0, 8)
     : [];
   return {
     ok: true,
@@ -223,6 +223,9 @@ export interface Grounding {
   /** Course codes that exist (the player's classes). A reply naming another is dropped. */
   courses?: string[];  /** Text whose weekday names may be mentioned (the facts, the offers, the conversation). */
   dayText?: string;
+  /** Chips shown last turn (not repeated), and how many to offer. */
+  shown?: string[];
+  count?: number;
 }
 
 const WEEKDAY = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/gi;
@@ -254,7 +257,8 @@ export function groundTurn(t: AgentTurn, g: Grounding): Checked<AgentTurn> {
     out.action = 'none'; out.action_arg = '';
   }
   const norm = (x: string) => x.toLowerCase().replace(/\W+/g, ' ').trim();
-  const seen = new Set(g.said.filter(Boolean).map(norm));
+  // Nothing the player already said, and no chip that was just on screen last turn
+  const seen = new Set([...g.said, ...(g.shown ?? [])].filter(Boolean).map(norm));
   const voice = new RegExp(`^(${escapeRe(g.first)}|${escapeRe(g.player)})\\s*:`, 'i');
   const known = new Set(g.courses ?? []);
   const inventsCourse = (r: string) => (r.match(COURSE) ?? []).some((c) => !known.has(c.replace(/\s+/g, ' ').toUpperCase()));
@@ -267,24 +271,45 @@ export function groundTurn(t: AgentTurn, g: Grounding): Checked<AgentTurn> {
     out.replies.push(r);
   }
   if (out.replies.length < t.replies.length) warnings.push(`dropped ${t.replies.length - out.replies.length} suggested replies`);
-  out.replies = out.replies.slice(0, 3);
+  out.replies = out.replies.slice(0, g.count ?? 3);
   return { ok: true, value: out, warnings };
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * Three reply chips: the model's (already cleaned), topped up with ones that fit any line: a
- * reaction, a follow-up, a way out. Never a repeat of what the player already said.
+ * Reply chips: the model's (already cleaned), topped up to `count` with ones drawn from the
+ * conversation: a reaction, a callback to something said earlier, a question about them, a way out.
+ * Never a repeat of what the player said or of the chips just shown.
  */
-export function topUpReplies(replies: string[], say: string, said: string[]): string[] {
+export function topUpReplies(replies: string[], say: string, said: string[], opts: { count?: number; earlier?: string[]; skip?: string[]; shown?: string[] } = {}): string[] {
+  const count = opts.count ?? 3;
   const norm = (x: string) => x.toLowerCase().replace(/\W+/g, ' ').trim();
-  const have = new Set([...replies, ...said].map(norm));
+  const have = new Set([...replies, ...said, ...(opts.shown ?? [])].map(norm));
   const asked = /\?\s*$/.test(say.trim());
-  const extra = asked
-    ? ['Honestly, I am not sure yet.', 'What about you?', 'I should get going.']
-    : ['Oh, really? Tell me more.', 'How is your day going?', 'I should get going.'];
-  const out = replies.slice(0, 3);
-  for (const e of extra) if (out.length < 3 && !have.has(norm(e))) { out.push(e); have.add(norm(e)); }
+  const topic = earlierTopic(opts.earlier ?? [], say, opts.skip ?? []);
+  const extra = [
+    asked ? 'Honestly, I am not sure yet.' : 'Oh, really? Tell me more.',
+    ...(topic ? [`Wait, back to ${topic}. Tell me more about that.`] : []),
+    'What are you up to right now?',
+    asked ? 'What about you?' : 'How is your day going?',
+    'I should get going.',
+  ];
+  const out = replies.slice(0, count);
+  for (const e of extra) if (out.length < count && !have.has(norm(e))) { out.push(e); have.add(norm(e)); }
   return out;
+}
+
+/** Something named earlier in the conversation (not in the latest line): a name, a place, a thing. */
+export function earlierTopic(earlier: string[], latest: string, skip: string[]): string | null {
+  const low = latest.toLowerCase();
+  const bad = new Set(skip.map((x) => x.toLowerCase()));
+  for (const line of earlier.slice().reverse()) {
+    for (const m of line.matchAll(/\b([A-Z][A-Za-z']+(?: (?:[A-Z][A-Za-z']+|\d{3}))+)\b/g)) {
+      if (!low.includes(m[1].toLowerCase()) && !bad.has(m[1].toLowerCase())) return m[1];
+    }
+    const w = (line.match(/\b[a-z]{7,}\b/g) ?? []).find((x) => !low.includes(x) && !STOP.has(x));
+    if (w) return `the ${w}`;
+  }
+  return null;
 }

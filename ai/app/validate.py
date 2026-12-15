@@ -49,6 +49,9 @@ class Turn:
     memory: str = ""
 
 
+MAX_REPLIES = 8  # kept until grounding trims them to the count asked for
+
+
 def validate_turn(raw: str, allowed: Allowed) -> tuple[Turn, list[str]]:
     obj = extract_json(raw)
     warnings: list[str] = []
@@ -71,7 +74,7 @@ def validate_turn(raw: str, allowed: Allowed) -> tuple[Turn, list[str]]:
     else:
         arg = ""
     replies_raw = obj.get("replies")
-    replies = [r for r in (_str(x, 90) for x in replies_raw) if r][:3] if isinstance(replies_raw, list) else []
+    replies = [r for r in (_str(x, 90) for x in replies_raw) if r][:MAX_REPLIES] if isinstance(replies_raw, list) else []
     return Turn(
         say=say,
         action=action,
@@ -247,7 +250,7 @@ _COURSE = re.compile(r"\b[A-Z]{2,4} ?\d{3}\b")
 
 def ground_turn(t: Turn, labels: dict[str, dict[str, str]], times: set[int], said: list[str],
                 first: str, player: str, player_text: str, courses: list[str] | None = None,
-                day_text: str | None = None) -> tuple[Turn, list[str]]:
+                day_text: str | None = None, shown: list[str] | None = None, count: int = 3) -> tuple[Turn, list[str]]:
     """Makes a turn match what is true and what it says. Mirrors groundTurn in src/agents/schema.ts.
 
     - A line that names a clock time the game did not give is rejected (it could invent a plan).
@@ -271,7 +274,8 @@ def ground_turn(t: Turn, labels: dict[str, dict[str, str]], times: set[int], sai
     elif t.action in labels and t.action_arg in labels[t.action] and not mentions(t.say, labels[t.action][t.action_arg], skip):
         warnings.append(f"{t.action} not mentioned in the line; using none")
         t.action, t.action_arg = "none", ""
-    seen = {re.sub(r"\W+", " ", s.lower()).strip() for s in said if s}
+    # Nothing the player already said, and no chip that was just on screen last turn
+    seen = {re.sub(r"\W+", " ", s.lower()).strip() for s in [*said, *(shown or [])] if s}
     known = {re.sub(r"\s+", " ", c).upper() for c in (courses or [])}
     replies: list[str] = []
     for r in t.replies:
@@ -289,5 +293,5 @@ def ground_turn(t: Turn, labels: dict[str, dict[str, str]], times: set[int], sai
         replies.append(r)
     if len(replies) < len(t.replies):
         warnings.append(f"dropped {len(t.replies) - len(replies)} suggested repl{'y' if len(t.replies) - len(replies) == 1 else 'ies'}")
-    t.replies = replies[:3]
+    t.replies = replies[:count]
     return t, warnings

@@ -63,10 +63,7 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
         '"say" is under 60 words, spoken aloud, and answers what the player just said. Choose the action that matches '
         'your words: only take one if your line actually does it (names the invitation, shares the fact, asks the favor, '
         'suggests the outing, says goodbye); otherwise "none".',
-        f'"replies" are three different things {p.name} could say back to your line, in {p.name}\'s own words (first '
-        'person, under 12 words each): one that answers or reacts to it, one follow-up question about it, and one that '
-        'moves on or wraps up. They must make sense right after your line, must not repeat what the player already said, '
-        'and must not promise anything, mention clock times, or claim facts about the player that are not in this prompt.',
+        reply_rules(req),
         '"memory" is one short sentence worth remembering about this exchange, or "".',
     ]
     if req.opening:
@@ -79,6 +76,27 @@ def turn_messages(req: TurnRequest, happenings: list[str] | None = None, backgro
     user = (f"Conversation so far:\n{transcript}\n\n" if transcript else "") + \
         f'{p.name} says: "{req.playerText}"\n\nRespond as {first} with the JSON object only.'
     return [{"role": "system", "content": "\n\n".join(x for x in parts if x)}, {"role": "user", "content": user}]
+
+
+def reply_rules(req: TurnRequest) -> str:
+    """What the suggested replies should be. More of them as the conversation goes on, drawn from it."""
+    p = req.player
+    n = req.replyCount
+    kinds = ["one that answers or reacts to your line", "one follow-up question about what you just said"]
+    if n >= 4:
+        kinds.append("one that picks up something said earlier in this conversation (by either of you), by name, "
+                     "and takes it further")
+    if n >= 5:
+        kinds.append("one about you: what you are doing right now, your goal, or something you mentioned")
+    kinds.append("one that moves on or wraps up")
+    shown = "; ".join(f'"{s}"' for s in req.shown)
+    return (f'"replies" are exactly {n} different things {p.name} could say back to your line, in {p.name}\'s own words '
+            f"(first person, under 14 words each): {', '.join(kinds)}. Each must follow naturally from this conversation "
+            "and your line, refer to what was actually said (names, places, things), and sound like a real student. They "
+            "must not repeat what the player already said"
+            + (f" or these, which were just offered: {shown}" if shown else "")
+            + ", and must not promise anything, mention clock times or days, or claim facts about the player that are not "
+            "in this prompt.")
 
 
 def outing_block(req: TurnRequest) -> str:

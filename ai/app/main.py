@@ -152,7 +152,7 @@ def create_app(chat: Chat | None = None, provider_info: dict | None = None,
         try:
             t, warnings = validate_turn(raw, req.allowed)
             t, more = ground_turn(t, turn_labels(req), turn_times(req), said(req), a.name.split(" ")[0],
-                                  req.player.name, req.playerText, req.courses, day_text(req))
+                                  req.player.name, req.playerText, req.courses, day_text(req), req.shown, req.replyCount)
             warnings += more
         except Invalid as e:
             return failed(f"invalid turn: {e}", usage)

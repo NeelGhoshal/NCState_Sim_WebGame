@@ -112,6 +112,10 @@ class TurnRequest(BaseModel):
     # goes next). The character may use them and must not contradict them or invent other times.
     context: list[str] = Field(default=[], max_length=14)
     courses: list[str] = Field(default=[], max_length=12)  # course codes that exist (the player's classes)
+    # How many reply chips to suggest (more as the conversation goes on), and the ones shown last
+    # turn, which are not repeated.
+    replyCount: int = Field(default=3, ge=3, le=5)
+    shown: list[str] = Field(default=[], max_length=8)
     history: list[Line] = []
     playerText: str = Field(max_length=300)
     opening: Opening | None = None

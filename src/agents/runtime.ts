@@ -64,7 +64,7 @@ function requestForPrompt(s: GameState, id: string) {
  * One turn of a conversation. With `opening`, the character walked up to the player and speaks
  * first (src/engine/approach.ts): there is no player line, and the engine's reason goes to the prompt.
  */
-export async function dialogueTurn(s: GameState, id: string, history: Line[], playerText: string, exchange: number, opening?: Approach): Promise<{ turn: AgentTurn; source: Source; warnings: string[] }> {
+export async function dialogueTurn(s: GameState, id: string, history: Line[], playerText: string, exchange: number, opening?: Approach, shown: string[] = []): Promise<{ turn: AgentTurn; source: Source; warnings: string[] }> {
   const def = AGENT_BY_ID[id];
   const a = s.agents[id];
   const allowed = allowedActions(s, id);
@@ -72,10 +72,13 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
   const said = [playerText, ...history.filter((l) => l.who === 'player').map((l) => l.text)].filter(Boolean);
   const norm = (x: string) => x.toLowerCase().replace(/\W+/g, ' ').trim();
   const saidBefore = (r: string) => said.some((x) => norm(x) === norm(r));
+  // More chips as the conversation goes on (3, then 4, then 5), drawn from it
+  const count = exchange >= 2 ? 5 : exchange === 1 ? 4 : 3;
+  const topUp = { count, shown, earlier: history.map((l) => l.text), skip: [AGENT_BY_ID[id].name.split(' ')[0], s.setup.name] };
   const fallback = () => {
     s.usage.fallbacks++;
     const turn = opening ? fallbackOpener(s, id, opening, allowed) : fallbackTurn(s, id, allowed, exchange, playerText);
-    turn.replies = topUpReplies(safeReplies(s, id, turn.replies).filter((r) => !saidBefore(r)), turn.say, said);
+    turn.replies = topUpReplies(safeReplies(s, id, turn.replies).filter((r) => !saidBefore(r)), turn.say, said, topUp);
     return { turn, source: 'fallback' as Source, warnings: [] };
   };
   if (!opening && blocked(playerText)) {
@@ -111,6 +114,7 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
     request: requestForPrompt(s, id),
     context: turnContext(s, id),
     courses: CLASSES.map((c) => c.code),
+    replyCount: count, shown: shown.slice(0, 8),
     history: history.slice(-12),
     playerText: opening ? '' : playerText,
     opening: opening ? { reason: opening.reason, about: opening.about } : null,
@@ -119,10 +123,10 @@ export async function dialogueTurn(s: GameState, id: string, history: Line[], pl
   // Second guard: the service validated already, but the client never trusts the network.
   const checked = validateTurn(JSON.stringify(r.turn), allowed);
   if (!checked.ok) return fallback();
-  const grounded = groundTurn(checked.value, grounding(s, id, allowed, history, playerText));
+  const grounded = groundTurn(checked.value, { ...grounding(s, id, allowed, history, playerText), shown, count });
   if (!grounded.ok) return fallback();
   const turn = grounded.value;
-  turn.replies = topUpReplies(safeReplies(s, id, turn.replies), turn.say, said);
+  turn.replies = topUpReplies(safeReplies(s, id, turn.replies), turn.say, said, topUp);
   return { turn, source: 'llm', warnings: [...r.warnings, ...checked.warnings, ...grounded.warnings] };
 }
 

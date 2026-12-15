@@ -152,7 +152,7 @@ async function send(text: string, note?: string) {
   c.busy = true;
   render();
 
-  const { turn, source, warnings } = await dialogueTurn(s, c.id, history, text, c.exchange);
+  const { turn, source, warnings } = await dialogueTurn(s, c.id, history, text, c.exchange, undefined, c.replies);
   if (conv !== c) return;
   if (warnings.length) console.info('[agent] warnings', warnings);
   c.exchange++;
