@@ -196,6 +196,8 @@ code { font-family: ui-monospace, monospace; background: rgba(255,255,255,0.08);
 #next-banner .nb-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #next-banner .nb-until { font-weight: 800; font-size: 15px; color: #ffd34d; white-space: nowrap; }
 #next-banner button { padding: 6px 10px; white-space: nowrap; }
+#next-banner .nb-hide { padding: 4px 8px; background: transparent; border-color: transparent; color: var(--muted); }
+#next-banner .nb-hide:hover { color: inherit; border-color: var(--muted); }
 #next-banner.soon { border-color: #ff9f40; }
 #next-banner.soon .nb-tag { background: #ff9f40; }
 #next-banner.soon .nb-until { color: #ff9f40; }

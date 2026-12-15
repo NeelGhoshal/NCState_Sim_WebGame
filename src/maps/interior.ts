@@ -548,11 +548,12 @@ class FloorPlan {
         if (r.length < 6) continue;
         if (r === lounge) { this.lounge(r, kind === 'residence' ? 'Lounge' : 'Study lounge'); continue; }
         if (kind === 'residence') { this.dorm(r); continue; }
+        // The player's classes meet on the ground floor, in its biggest rooms, even where those are small
+        const cls = this.floor === 0 && classes.length && r.length >= 12 && kind !== 'service' ? classes[0] : null;
+        if (cls) { classes = classes.slice(1); this.classroom(r, cls.id, `${cls.code} classroom`); continue; }
         if (kind === 'service' || r.length < 30) { this.office(r); continue; }
         if (kind === 'lab' && hash(d.id, this.floor, r[0].x, r[0].y) < 0.6) { this.lab(r); continue; }
-        const cls = this.floor === 0 && classes.length ? classes[0] : null;
-        if (cls) classes = classes.slice(1);
-        this.classroom(r, cls?.id, cls ? `${cls.code} classroom` : undefined);
+        this.classroom(r);
       }
     }
     // Plants at the ends of the spine

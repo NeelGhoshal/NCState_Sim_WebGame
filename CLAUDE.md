@@ -100,7 +100,9 @@ src/game/                    scene.ts (movement, agents, crowd, prompts, chunk s
                              autopark.ts (auto-park: instant, free parking in any space you could drive to; pure TS),
                              mapWorker.ts + mapRenderer.ts (map drawing off the main thread, ImageBitmap uploads)
 src/ui/                      DOM overlay: actions.ts (E-key handling, overnight flow), hud, dialogue, phone, screens,
-                             objectives.ts (the "Go to" picker; routes come from findRoute/smoothRoute in engine/grid.ts)
+                             objectives.ts (the "Go to" picker; routes come from findRoute/smoothRoute in engine/grid.ts),
+                             places.ts (an activity's exact place for the Next banner's Go: a class's classroom, an
+                             invitation's spot; and which activities the player hid from the banner)
 tests/                       Vitest
 tests/sessions/*.json        Exported sessions (phone → System → Export session); tests/replay.test.ts replays each one
 ```

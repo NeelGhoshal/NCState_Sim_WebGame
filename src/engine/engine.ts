@@ -595,7 +595,11 @@ export function sleep(s: GameState, passedOut = false): { hours: number } {
 
 // ---------------------------------------------------------------- phone
 
-export interface Upcoming { minute: number; label: string; where: string; status?: string }
+export interface Upcoming {
+  minute: number; label: string; where: string; status?: string;
+  /** What it is, so the UI can find its exact place (a class's room, an invitation's spot). */
+  ref?: { kind: 'class' | 'invite'; id: string };
+}
 
 export function upcoming(s: GameState): Upcoming[] {
   const out: Upcoming[] = [];
@@ -604,12 +608,13 @@ export function upcoming(s: GameState): Upcoming[] {
     out.push({
       minute: c.from, label: `${classLabel(c)}${t ? ` (${t.label.toUpperCase()})` : ''}`, where: `${c.building}, until ${fmtTime(c.to)}`,
       status: s.classAttended[`${c.id}:${s.day}`] ? 'attended' : s.minute > c.from + 20 ? 'missed' : undefined,
+      ref: { kind: 'class', id: c.id },
     });
   }
   for (const inv of ALL_INVITES) {
     const st = s.invites[inv.id].status;
     if (inv.day !== s.day || st === 'unoffered') continue;
-    out.push({ minute: inv.from, label: inv.label, where: MAPS[inv.mapId].name, status: st });
+    out.push({ minute: inv.from, label: inv.label, where: MAPS[inv.mapId].name, status: st, ref: { kind: 'invite', id: inv.id } });
   }
   return out.sort((a, b) => a.minute - b.minute);
 }

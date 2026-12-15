@@ -2,7 +2,8 @@
 // and walks it for you. Pure presentation: choosing an objective changes nothing in GameState.
 import { ctx, bus } from '../core';
 import { AGENTS } from '../data/agents';
-import { agentHere } from '../engine/engine';
+import { agentHere, upcoming, fmtTime } from '../engine/engine';
+import { placeOf, hiddenCount, showAllNext } from './places';
 import type { GameMap } from '../engine/types';
 import { MAPS, HOME } from '../maps/index';
 import { N } from '../data/names';
@@ -10,6 +11,8 @@ import { menu } from './dom';
 
 export interface Objective {
   label: string;
+  /** The full address, when it is somewhere specific inside a building ("ENG 101 classroom · Tompkins Hall, ground floor"). */
+  where?: string;
   mapId: string;
   /** The area to reach (tiles). Arriving means standing next to it. */
   x: number; y: number; w: number; h: number;
@@ -73,6 +76,15 @@ export function openObjectives(current: Objective | null) {
     detail: o.mapId === s.mapId ? '' : o.mapId === 'campus' ? 'on campus' : MAPS[o.mapId].name,
     onClick: () => bus.emit('objective', o),
   }));
+  // Today's activities still to come, first, each at its exact place
+  const today = upcoming(s).filter((u) => u.minute > s.minute && (!u.status || u.status === 'pending' || u.status === 'accepted'));
+  const acts = today.flatMap((u) => {
+    const p = placeOf(u);
+    return p ? [{ label: `${fmtTime(u.minute)} · ${u.label}`, detail: `📍 ${p.where}`, onClick: () => bus.emit('objective', { label: p.label, where: p.where, mapId: p.mapId, x: p.x, y: p.y, w: p.w, h: p.h }) }] : [];
+  });
+  opts.unshift(...acts);
+  const hiddenN = hiddenCount();
+  if (hiddenN) opts.push({ label: 'Show hidden activities on the Next banner', detail: `${hiddenN} hidden`, onClick: () => { showAllNext(); bus.emit('state'); } });
   if (current) opts.unshift({ label: `Stop going to ${current.label}`, detail: 'clears the route', onClick: () => bus.emit('objective', null) });
   menu('Go to…', 'Pick a destination. A route is drawn on the map and you walk it automatically; press any movement key to take over, G to resume.', opts);
 }

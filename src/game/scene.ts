@@ -694,7 +694,8 @@ export class WorldScene extends Phaser.Scene {
       for (const q of this.route?.pts ?? []) { len += Math.hypot(q.x - x, q.y - y); x = q.x; y = q.y; }
       const min = Math.max(1, Math.round(len / this.clockPace() / this.map.secPerMinute));
       const mode = this.driving ? 'park, then [G] to walk' : this.route?.auto ? 'walking there' : '[G] walk it for me';
-      text = `→ ${o.label} · about ${min} min on foot · ${mode} · [X] clear`;
+      const leg = o.mapId === this.map.id ? 'on foot' : 'to the next door';
+      text = `→ ${o.where ?? o.label} · about ${min} min ${leg} · ${mode} · [X] clear`;
     }
     if (force || text !== this.lastChip) { this.lastChip = text; bus.emit('route', text); }
   }

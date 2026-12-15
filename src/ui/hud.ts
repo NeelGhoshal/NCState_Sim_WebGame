@@ -1,5 +1,6 @@
 import { ctx, bus } from '../core';
-import { fmtTime, fmtMoney, upcoming } from '../engine/engine';
+import { fmtTime, fmtMoney, upcoming, type Upcoming } from '../engine/engine';
+import { placeOf, isHidden, hideNext } from './places';
 import { OUTING_BY_ID } from '../data/outings';
 import { AGENT_BY_ID } from '../data/agents';
 import { zoneAt } from '../engine/types';
@@ -55,7 +56,7 @@ function render() {
   if (ctx.modal) prompt.hidden = true;
   const map = MAPS[s.mapId];
   const zone = zoneAt(map, s.x, s.y);
-  const next = upcoming(s).find((u) => u.minute > s.minute && (!u.status || u.status === 'pending' || u.status === 'accepted'));
+  const next = nextActivity();
   const unread = unreadCount();
   hud.innerHTML = `
     <div class="hud-main panel">
@@ -79,24 +80,41 @@ function render() {
   const cancel = hud.querySelector<HTMLButtonElement>('#outing-cancel');
   if (cancel) cancel.onclick = () => bus.emit('outing:cancel');
   const nextGo = hud.querySelector<HTMLButtonElement>('#next-go');
-  if (nextGo) nextGo.onclick = () => bus.emit('goto');
+  if (nextGo && next) nextGo.onclick = () => goToActivity(next);
+  const nextHide = hud.querySelector<HTMLButtonElement>('#next-hide');
+  if (nextHide && next) nextHide.onclick = () => { hideNext(s.day, next); render(); };
   const park = hud.querySelector<HTMLButtonElement>('#park-btn');
   if (park) park.onclick = () => bus.emit('autopark');
 }
 
+/** The next activity still to come today that you have not hidden from the banner. */
+export function nextActivity(): Upcoming | undefined {
+  const s = ctx.state!;
+  return upcoming(s).find((u) => u.minute > s.minute && (!u.status || u.status === 'pending' || u.status === 'accepted') && !isHidden(s.day, u));
+}
+
+/** Go: route straight to the activity's exact place (its classroom, its table), not the picker. */
+export function goToActivity(u: Upcoming) {
+  const p = placeOf(u);
+  if (!p) { bus.emit('goto'); return; }
+  bus.emit('objective', { label: p.label, where: p.where, mapId: p.mapId, x: p.x, y: p.y, w: p.w, h: p.h });
+}
+
 /**
- * The next thing on your schedule, big and centred at the top: what, when, where, and how long
- * until it starts. Amber when it is under half an hour away, red and pulsing under ten minutes.
+ * The next thing on your schedule, big and centred at the top: what, when, exactly where, and how
+ * long until it starts. Amber when it is under half an hour away, red and pulsing under ten minutes.
+ * ✕ hides this one (the following activity takes its place); Go walks you to its exact spot.
  */
-function nextBanner(now: number, next: { minute: number; label: string; where: string }): string {
+function nextBanner(now: number, next: Upcoming): string {
   const left = next.minute - now;
   const until = left >= 60 ? `in ${Math.floor(left / 60)} h${left % 60 ? ` ${left % 60} min` : ''}` : `in ${left} min`;
   const urgency = left <= 10 ? 'urgent' : left <= 30 ? 'soon' : '';
+  const place = placeOf(next);
   return `<div id="next-banner" class="panel ${urgency}">
     <span class="nb-tag">Next</span>
-    <span class="nb-main"><b>${esc(next.label)}</b><span class="nb-sub">${fmtTime(next.minute)} · ${esc(next.where)}</span></span>
+    <span class="nb-main"><b>${esc(next.label)}</b><span class="nb-sub">${fmtTime(next.minute)} · 📍 ${esc(place?.where ?? next.where)}</span></span>
     <span class="nb-until">${until}</span>
-    <button id="next-go" title="Pick a destination and walk there">Go <kbd>O</kbd></button>
+    <button id="next-go" title="${esc(place ? `Walk to ${place.where}` : 'Pick a destination and walk there')}">Go</button>
+    <button id="next-hide" class="nb-hide" title="Hide this activity from the banner (bring it back from Go to)" aria-label="Hide this activity">✕</button>
   </div>`;
 }
-
